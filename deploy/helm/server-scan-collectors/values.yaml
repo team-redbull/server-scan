@@ -631,6 +631,97 @@ collectors:
       limits:
         memory: 1Gi
 
+  # Dell NIC -> Cisco ACI leaf port mapping (`python -m tools.collect_aci`).
+  #
+  # Weekly. Reads each Dell iDRAC's DellSwitchConnections over Redfish, resolves
+  # the switch-port MAC through the internal BCS REST API (rate-limited) and
+  # writes an `aci` section onto each server. aci uses ome.bmcUsername/bmcPassword
+  # and ome.bmcPort/bmcVerifyTls (required here unless collectors.existingSecret);
+  # the shared Secret renders them whenever the `ome` block exists, even with
+  # ome.enabled false. Everything, secrets and CAs included, can come from
+  # values alone. A complete example:
+  #
+  # ome:
+  #   bmcUsername: "idrac-reader"
+  #   bmcPassword: "..."
+  # aci:
+  #   enabled: true
+  #   bcsUrl: "https://bcs.example.internal"
+  #   bcsAccounts: "user1:pass1,user2:pass2"
+  #   # or: bcsAccounts: '[{"u":"user1","p":"pass1"},{"u":"user2","p":"pass2"}]'
+  #   bcsVerifyTls: true
+  #   bcsCaPem: |
+  #     <the BCS CA's whole PEM, BEGIN to END lines included, indented here>
+  #   idracVerifyTls: true
+  #   idracCaPem: |
+  #     <the iDRAC CA's whole PEM, BEGIN to END lines included, indented here>
+  #   siteFabricMap:
+  #     bat-yam: Fabric-A
+  #     tlv: Fabric-B
+  #   excludeServers: ["gpu-01", "-lab-"]
+  #   macFixups:
+  #     "38:aa:09:dc:1b:": "38:aa:09:dc:1b:aa"
+  aci:
+    enabled: false
+    # Monday 01:17.
+    schedule: "17 1 * * 1"
+    suspend: false
+    # 0: a rerun would burn the BCS rate limit again; next week retries.
+    backoffLimit: 0
+    # 12 h: a cold first run with one BCS account can take most of a night.
+    activeDeadlineSeconds: 43200
+    # 7 days: a finished weekly run's Job and log stay until the next one.
+    jobTtlSeconds: 604800
+    # Required. Must be https://: the job refuses http (exit 2).
+    bcsUrl: ""
+    # Required unless existingSecret. Rendered into its own Secret
+    # <release>-aci-credentials, mounted only by this CronJob (never the API pod).
+    # Either `user1:pass1,user2:pass2` or a JSON list `[{"u":"user1","p":"pass1"}]`;
+    # more accounts, more lookups per hour.
+    bcsAccounts: ""
+    # A Secret you provide with the key INVENTORY_ACI_BCS_ACCOUNTS, instead of bcsAccounts.
+    existingSecret: ""
+    # The BCS CA certificate (PEM), rendered into ConfigMap <release>-aci-bcs-ca
+    # and mounted at /etc/aci-bcs-ca/ca.pem.
+    bcsCaPem: ""
+    # Off by default: the BCS certificate is self-signed. Paste the CA in
+    # bcsCaPem and set bcsVerifyTls: true.
+    bcsVerifyTls: false
+    # iDRAC TLS for this job only. Unset falls back to ome.bmcVerifyTls (false).
+    # idracVerifyTls: true
+    # The iDRACs' CA (PEM), rendered into ConfigMap <release>-aci-idrac-ca and
+    # mounted at /etc/aci-idrac-ca/ca.pem (INVENTORY_REDFISH_CA_BUNDLE).
+    idracCaPem: ""
+    # Site code -> ACI fabric name, e.g. `bat-yam: Fabric-A`. A Dell server whose
+    # site is not listed is logged as an error and skipped (no probing).
+    siteFabricMap: {}
+    # Exact server names or name substrings never mapped.
+    excludeServers: []
+    # Corrupted MAC -> true MAC: hand-verified repairs for iDRACs that drop a
+    # MAC's last byte.
+    macFixups: {}
+    # iDRACs read at once.
+    idracConcurrency: 16
+    # Days a switch interface answer is reused. Under the weekly schedule keep it below 7,
+    # or last week's entry still counts as fresh; /interface_info is not rate-limited.
+    interfaceCacheDays: 1
+    # Longest a MAC's leaf/port is trusted before it is looked up again (rate-limited, so
+    # entries expire spread over the last quarter). A port that errors is re-looked up at once.
+    macCacheDays: 90
+    # Counted from the start of the run; keep at least an hour below
+    # activeDeadlineSeconds for the interface lookups and writes (the render fails otherwise).
+    lookupBudgetSeconds: 36000
+    # This job's log level, over config.logLevel. DEBUG adds one line per iDRAC read, MAC
+    # lookup and BCS request (`oc logs job/<name> | grep aci.`); empty = config.logLevel.
+    logLevel: ""
+    # Merged over these defaults, so overriding one key keeps the others.
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+
   # Cisco Intersight — the only collector that reaches the platform's
   # 10,000-server target without qualification. Every sub-resource is
   # listed once for the whole estate and joined in memory, so one run

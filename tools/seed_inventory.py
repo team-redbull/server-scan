@@ -48,6 +48,7 @@ from app.infrastructure.mongodb.manager_repository import MongoManagerRepository
 from app.infrastructure.mongodb.server_repository import MongoServerRepository
 from app.infrastructure.mongodb.site_repository import MongoSiteRepository
 from app.infrastructure.mongodb.warranty_source import warranty_source
+from app.infrastructure.providers.fake.aci import aci_for
 from app.infrastructure.providers.fake.confs import generate_confs
 from app.infrastructure.providers.fake.generator import list_managers, list_sites
 from app.infrastructure.providers.fake.openshift import openshift_for
@@ -250,7 +251,7 @@ async def _run(*, count: int, seed: int, epoch: int = 0) -> None:
 
 async def _seed_openshift(repo: MongoServerRepository) -> int:
     """
-    Stand in for the two OpenShift jobs, over the fleet just seeded.
+    Stand in for the two OpenShift jobs and the ACI job, over the fleet just seeded.
 
     A second pass: a `ProviderServer` has no `openshift` field, and seeding
     it through a collector would model a data path that does not exist.
@@ -276,6 +277,7 @@ async def _seed_openshift(repo: MongoServerRepository) -> int:
         )
         for server in page.items:
             server.openshift = openshift_for(server)
+            server.aci = aci_for(server)
             if server.openshift.lifecycle_state is not OpenShiftState.AVAILABLE:
                 reported += 1
             await repo.upsert(server)

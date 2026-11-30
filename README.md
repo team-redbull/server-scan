@@ -94,6 +94,9 @@ everything with `docker compose down` (or `scripts/dev-up.sh down`) when done.
   named `ocp-c<conf_id><marker>-mtl-<site>-<serial>` are sent to the renamer service, which picks the name
   (`INVENTORY_RENAMER_*`, Helm `renamer.*`); report-only until `renamer.job.reportOnly: false`, each answer a
   `RENAME_REQUESTED` event ([ADR-0071](docs/adr/0071-fleet-rename-sweep.md)).
+- **ACI leaf ports.** A weekly job maps each Dell NIC to its Cisco ACI leaf, port, AEP and trunk/access mode
+  (iDRAC LLDP, then the BCS API), shown on the Dell Connectivity tab (`INVENTORY_ACI_*`, Helm `collectors.aci`,
+  off by default; [ADR-0073](docs/adr/0073-aci-leaf-port-map.md)).
 - **`None` means "not read this run".** A collector never turns a failed read into zero, so
   good stored data is not overwritten ([ADR-0016](docs/adr/0016-redfish-standalone-collector.md)).
 

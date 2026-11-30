@@ -168,6 +168,20 @@ class Settings(BaseSettings):
 
     ome_bmc_verify_tls: bool = False
 
+    # The weekly ACI leaf-port job (ADR-0073); the iDRAC side reuses the ome_bmc_* login.
+    aci_bcs_url: str = ""
+    aci_bcs_accounts: SecretStr = SecretStr("")
+    aci_bcs_verify_tls: bool = False
+    aci_bcs_ca_bundle: str = ""
+    aci_bcs_timeout_seconds: float = Field(default=30.0, gt=0)
+    aci_site_fabric_map: str = ""
+    aci_exclude_servers: str = ""
+    aci_mac_fixups: str = ""
+    aci_idrac_concurrency: int = Field(default=16, ge=1)
+    aci_interface_cache_days: float = Field(default=1.0, gt=0)
+    aci_mac_cache_days: float = Field(default=90.0, gt=0)
+    aci_lookup_budget_seconds: float = Field(default=36000.0, gt=0)
+
     intersight_ip: str = ""
     intersight_api_key_id: str = ""
     intersight_api_key_pem: SecretStr = SecretStr("")

@@ -8,6 +8,18 @@ is the narrative a session reads to pick up where the last one stopped.
 
 ---
 
+**2026-11-26 — Blocked users (ADR-0072), the renamer's name skip list, and MCE = `-mce-`/`-seed-`.**
+Moved to `docs/notes/session-log.md`: the fleet rename sweep (ADR-0071, PRs #46/#47).
+
+**PR #48, branch `feat/blocked-users-and-rename-skip`.** `INVENTORY_BLOCKED_USERS` (Helm `auth.blockedUsers`) refuses a
+listed user after the bind, and their session and personal token per request; `DOMAIN\user`/`user@domain` entries are
+reduced to `user`. `renamer.job.skipNameContains` (default `-mce-,-seed-`) keeps a server away from the renamer, at
+selection and again before each chunk. The system MCE rule is `-(mce|seed)-` at order 1, ahead of `^ocp-` (2); bootstrap
+re-syncs existing databases. Reviewed by Codex, security, Python, docs-drift, stored-shape, Helm and `/code-review`.
+
+**Open:** a name with `mce` but no dash on each side (`mce-hub-01`) is now UPI and no longer skipped by the renamer; list
+current MCE servers lacking `-mce-`/`-seed-` before deploying. The fake fleet has no `-seed-` name.
+
 **2026-11-26 — Fleet rename sweep (ADR-0071), and `cluster-monitoring-config` removed from the chart.**
 Moved to `docs/notes/session-log.md`: warranty (ADR-0070) and the Reason dropdown sorted by count.
 

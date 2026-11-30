@@ -1,5 +1,6 @@
 import { LinkStateBadge } from "@/components/LinkStateBadge";
-import type { ConnectivityAttachment, ConnectivityDetail } from "@/types/server";
+import { AciConnectivity } from "@/features/servers/AciConnectivity";
+import type { ConnectivityAttachment, ConnectivityDetail, ServerAci, Vendor } from "@/types/server";
 
 interface FabricGroup {
   fabric: string | null;
@@ -39,7 +40,20 @@ function groupByFabric(attachments: ConnectivityAttachment[]): FabricGroup[] {
   return result;
 }
 
-export function ConnectivityTab({ connectivity }: { connectivity: ConnectivityDetail | undefined }) {
+export function ConnectivityTab({
+  connectivity,
+  vendor,
+  aci,
+}: {
+  connectivity: ConnectivityDetail | undefined;
+  vendor?: Vendor;
+  aci?: ServerAci | null | undefined;
+}) {
+  // A Dell has no fabric interconnect; its uplinks are ACI leaf ports.
+  if (vendor === "dell") {
+    return <AciConnectivity aci={aci} />;
+  }
+
   const attachments = connectivity?.attachments ?? [];
 
   if (attachments.length === 0) {

@@ -256,6 +256,35 @@ describe("describeEvent", () => {
     expect(r({ outcome: "failed", error: "unknown host" })).toBe("Rename failed (unknown host)");
   });
 
+  it("describes an ACI leaf-port change", () => {
+    const a = (data: Record<string, unknown>) => describeEvent({ ...ev("ACI_CHANGED"), data });
+    expect(
+      a({
+        fabric: "Fabric-A",
+        first_scan: true,
+        nics_before: 0,
+        nics_after: 4,
+        leaves_before: [],
+        leaves_after: ["Leaf-101", "Leaf-102"],
+        changed_nics: [],
+      }),
+    ).toBe("ACI leaf ports first mapped: 4 NICs on Leaf-101, Leaf-102 (Fabric-A)");
+    expect(
+      a({
+        fabric: "Fabric-A",
+        first_scan: false,
+        leaves_before: ["Leaf-101"],
+        leaves_after: ["Leaf-103"],
+        changed_nics: ["NIC.Integrated.1-1-1", "NIC.Slot.2-1-1"],
+      }),
+    ).toBe("ACI leaf ports changed: NIC.Integrated.1-1-1, NIC.Slot.2-1-1 (leaves Leaf-101 → Leaf-103)");
+    expect(
+      a({ first_scan: false, leaves_before: ["Leaf-101"], leaves_after: ["Leaf-101"], changed_nics: ["NIC.Slot.2-1-1"] }),
+    ).toBe("ACI leaf ports changed: NIC.Slot.2-1-1");
+    expect(a({ first_scan: true, fabric: null })).toBe("ACI leaf ports first mapped: ? NICs");
+    expect(a({})).toBe("ACI leaf ports changed");
+  });
+
   it("covers every written type", () => {
     for (const t of WRITTEN_EVENT_TYPES) {
       expect(describeEvent(ev(t))).not.toBe(t);

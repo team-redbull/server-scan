@@ -26,6 +26,19 @@ const STATE_TINT: Record<JobState, [tint: string, text: string]> = {
 const BUTTON =
   "rounded-full px-4 py-1.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-status-info)] disabled:cursor-not-allowed disabled:opacity-40";
 
+const RUN_MODES = [
+  {
+    noCache: false,
+    label: "Normal run",
+    hint: "Uses what is already cached; only new or old entries are looked up.",
+  },
+  {
+    noCache: true,
+    label: "Run without cache",
+    hint: "Forgets every cached leaf and port and looks all of them up again. Much slower.",
+  },
+];
+
 interface Selected {
   cronjob: string;
   job: string;
@@ -60,8 +73,9 @@ function ConfirmRun({
   error: unknown;
   pending: boolean;
   onCancel: () => void;
-  onConfirm: () => void;
+  onConfirm: (noCache: boolean) => void;
 }) {
+  const [noCache, setNoCache] = useState(false);
   return (
     <>
       <span
@@ -86,8 +100,37 @@ function ConfirmRun({
         </p>
         <p className="mt-3 text-sm text-[var(--text-secondary)]">
           It starts a real Job from the CronJob&apos;s template and runs exactly
-          as scheduled.
+          as scheduled{noCache ? ", except that it drops its cache first" : ""}.
         </p>
+        {cronjob.no_cache_available && (
+          <fieldset className="mt-3 flex flex-col gap-2">
+            <legend className="sr-only">Cache</legend>
+            {RUN_MODES.map((mode) => (
+              <label
+                key={mode.label}
+                className="flex items-start gap-2 text-sm"
+              >
+                <input
+                  type="radio"
+                  name="run-mode"
+                  className="mt-1"
+                  checked={noCache === mode.noCache}
+                  onChange={() => {
+                    setNoCache(mode.noCache);
+                  }}
+                />
+                <span>
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {mode.label}
+                  </span>
+                  <span className="block text-xs text-[var(--text-muted)]">
+                    {mode.hint}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
         {cronjob.warning && (
           <p
             role="note"
@@ -119,7 +162,9 @@ function ConfirmRun({
           <button
             type="button"
             disabled={pending}
-            onClick={onConfirm}
+            onClick={() => {
+              onConfirm(noCache);
+            }}
             className={`${BUTTON} bg-[var(--color-status-info)] text-white hover:brightness-110`}
           >
             Run job
@@ -389,8 +434,9 @@ export function JobsPage() {
         : LIST_POLL_MS * 6,
   });
   const run = useMutation({
-    mutationFn: (name: string) => runJob(name),
-    onSuccess: (job, name) => {
+    mutationFn: ({ name, noCache }: { name: string; noCache: boolean }) =>
+      runJob(name, noCache),
+    onSuccess: (job, { name }) => {
       setAsking(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.jobs.all });
       const pod = job.pods[0];
@@ -462,8 +508,8 @@ export function JobsPage() {
           onCancel={() => {
             setAsking(null);
           }}
-          onConfirm={() => {
-            run.mutate(asking.name);
+          onConfirm={(noCache) => {
+            run.mutate({ name: asking.name, noCache });
           }}
         />
       )}

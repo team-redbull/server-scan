@@ -43,6 +43,7 @@ from app.domain.enums import (
     Vendor,
     server_type_of,
 )
+from app.domain.models.aci import ServerAci
 from app.domain.models.classification import Classification
 from app.domain.models.connectivity import Connectivity, ConnectivityFacts
 from app.domain.models.hardware import Cpu, Hardware
@@ -457,6 +458,7 @@ class ServerDetail(BaseModel):
     openshift: OpenShiftLifecycle
     vm_host: VmHost | None = None
     warranty: Warranty | None = None  # ADR-0070
+    aci: ServerAci | None = None
     warranty_expiring_days: int = 90
     site_id: str | None
     manager_id: str | None
@@ -525,6 +527,7 @@ class ServerDetail(BaseModel):
             openshift=server.openshift,
             vm_host=server.vm_host,
             warranty=server.warranty,
+            aci=server.aci,
             warranty_expiring_days=warranty_expiring_days,
             site_id=server.site_id,
             manager_id=server.manager_id,

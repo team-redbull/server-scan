@@ -298,6 +298,10 @@ long form of each entry is in the 2026-09-13 archive.
   renamer service (free, unreserved, Dell `OPENMANAGE`/Cisco `UCS_CENTRAL`, name not matching `fleet_name` and
   not containing `renamer.job.skipNameContains`, default `-mce-,-seed-`) and
   records `RENAME_REQUESTED`, which is also its cooldown ledger; a chunk that failed as a whole is not recorded.
+- **`Server.aci` is written only by the weekly ACI job** (ADR-0073, `tools.collect_aci`, not a provider): revision CAS,
+  skipped when unchanged; `IngestService` carries it forward and "Fetch now"/`/servers/available` never re-read it (the BCS
+  lookup is rate-limited per account). A server's fabric comes only from `INVENTORY_ACI_SITE_FABRIC_MAP`; unmapped = skipped.
+  The MAC cache is re-verified by age (90 d, spread) and on a port error; keep the interface cache's TTL below the week.
 - **`GET /servers/{id}` is cached per that server's revision, so it never embeds another document.** A VM's host
   (ADR-0059) is resolved by the uncached `GET /servers/{id}/vm-host`; the detail carries only `vm_host`'s names.
 - **Every call on the login path has a timeout, and a 503 says why** (ADR-0042). ldap3's sync
@@ -375,7 +379,7 @@ long form of each entry is in the 2026-09-13 archive.
   `infra` makes every `-infra-` server ambiguous.
 - **"Run job" creates a real Job from a CronJob's `jobTemplate` through the Kubernetes API** (ADR-0055, plain `httpx` + ServiceAccount
   token, `app/infrastructure/jobs`). Only CronJobs labelled `server-scan.io/triggerable: "true"` in the API pod's own namespace (the 2 prunes, the warranty sync, the rename sweep and the
-  hub `server-scan-collectors` release's collectors, never `nodes-status` or a KubeVirt cluster's), admin-only on every route including reads, 409 while any owned Job is active, `JOB_TRIGGERED` audited. A new
+  hub `server-scan-collectors` release's collectors, never `nodes-status` or a KubeVirt cluster's), admin-only on every route including reads, 409 while any owned Job is active, `JOB_TRIGGERED` audited. `?no_cache=true` appends only the CronJob's `server-scan.io/no-cache-args` (ACI job only, ADR-0055). A new
   triggerable CronJob needs that label. `INVENTORY_JOBS_BACKEND` is `kubernetes|fake|off` (unset: fake in dev, off in production); Helm
   `jobTrigger.enabled` (on by default, absent = on) adds a ServiceAccount and a namespaced Role. A personal token is never ADMIN, so it gets 403.
 - **Collectors are their own chart, `deploy/helm/server-scan-collectors`** (ADR-0060): same `server-scan-api` image,
@@ -431,7 +435,7 @@ long form of each entry is in the 2026-09-13 archive.
   0026; list-cache invalidation 0028; fleet gauges 0029; self-deploying
   releases 0031; AD login and roles 0034; login throttle 0039; bounded login path 0042; auditor
   role and audit-trail access 0043; ingest write discipline 0044; audit retention 0045; RAID detection 0048;
-  CI parallel tests and image prebuild 0049; admin CronJob trigger 0055; site from BMC IP 0056, BMC-first site and the `name` health category 0057; iDRAC reset on all-UNKNOWN disks/NICs 0050; rename event and byte units 0051; KubeVirt VM collector 0058; a VM's host (`Server.vm_host`, `GET /servers/{id}/vm-host`) and CPU modes stored as no model 0059; collectors chart 0060; confs (read-only `confs` collection) 0061.
+  CI parallel tests and image prebuild 0049; admin CronJob trigger 0055; site from BMC IP 0056, BMC-first site and the `name` health category 0057; iDRAC reset on all-UNKNOWN disks/NICs 0050; rename event and byte units 0051; KubeVirt VM collector 0058; a VM's host (`Server.vm_host`, `GET /servers/{id}/vm-host`) and CPU modes stored as no model 0059; collectors chart 0060; confs (read-only `confs` collection) 0061; Dell NIC to ACI leaf port 0073.
 
 ## Verifying your work
 
@@ -481,14 +485,19 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-11-26 — Blocked users (ADR-0072), the renamer's name skip list, and MCE = `-mce-`/`-seed-`.**
-Moved to `docs/notes/session-log.md`: the fleet rename sweep (ADR-0071, PRs #46/#47).
+**2026-11-30 — ACI leaf-port map for Dell servers (ADR-0073).**
+Moved to `docs/notes/session-log.md`: blocked users (ADR-0072) and the renamer's name skip list (PR #48).
 
-**PR #48, branch `feat/blocked-users-and-rename-skip`.** `INVENTORY_BLOCKED_USERS` (Helm `auth.blockedUsers`) refuses a
-listed user after the bind, and their session and personal token per request; `DOMAIN\user`/`user@domain` entries are
-reduced to `user`. `renamer.job.skipNameContains` (default `-mce-,-seed-`) keeps a server away from the renamer, at
-selection and again before each chunk. The system MCE rule is `-(mce|seed)-` at order 1, ahead of `^ocp-` (2); bootstrap
-re-syncs existing databases. Reviewed by Codex, security, Python, docs-drift, stored-shape, Helm and `/code-review`.
+**Branch `feat/aci-leaf-mapping`.** New weekly job `tools.collect_aci` (collectors chart `collectors.aci`, off by default,
+`INVENTORY_ACI_*`): iDRAC `DellSwitchConnections` (OME iDRAC login) -> BCS `/leaf_port_by_mac` (paced, multi-account) and
+`/interface_info` -> `Server.aci` (leaf, port, AEP, trunk/access, vPC policy, bindings, LLDP/CDP per NIC), Mongo caches
+`aci_mac_cache`/`aci_interface_cache`, `ACI_CHANGED` events, a Dell Connectivity tab grouped by leaf, seeded fake data.
 
-**Open:** a name with `mce` but no dash on each side (`mce-hub-01`) is now UPI and no longer skipped by the renamer; list
-current MCE servers lacking `-mce-`/`-seed-` before deploying. The fake fleet has no `-seed-` name.
+**Open:** BCS (bodies, token-expiry marker, rate limit) is unverified live by this repo: the first real run is its field
+pass (watch `aci.bcs_rate_limited`; the default pacing is above the documented 50/h). A cold first run takes hours.
+`collectors.aci.siteFabricMap` must be filled before enabling (empty = exit 2). Operator decided 2026-11-30: every role
+sees `aci`, bmhgen does not consume it (ADR-0073). Added the same day: MAC-cache invalidation (`--purge-mac-cache`,
+`macCacheDays`), a 1-day interface cache, aligned leaf cards, and the Jobs page's "Run without cache" (ADR-0055). **Next, agreed with the operator, a second PR:** a live
+Dell recheck on refresh and `/servers/available` (iDRAC plus `/interface_info` only, never `/leaf_port_by_mac`) and a
+CRITICAL health policy for a `HOSTED_CLUSTER` server with any linked NIC in `access` mode. That replaces ADR-0073's
+"no per-server refresh".

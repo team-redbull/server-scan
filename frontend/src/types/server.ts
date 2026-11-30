@@ -181,6 +181,37 @@ export interface Warranty {
   expires_on: string | null;
 }
 
+export type AciNicStatus = "ok" | "link_down" | "unresolved" | "interface_error";
+
+/** One Dell NIC's ACI leaf port; text fields are the fabric's own words, sentences included. */
+export interface AciNic {
+  nic_fqdd: string;
+  switch_port_mac: string | null;
+  switch_port_label: string | null;
+  leaf: string | null;
+  leaf_dn: string | null;
+  port: string | null;
+  speed: string | null;
+  gbic: string | null;
+  aep: string | null;
+  mode: string | null;
+  vpc_policy: string | null;
+  static_bindings: string[];
+  lldp: string | null;
+  cdp: string | null;
+  stale: boolean;
+  status: AciNicStatus;
+  /** The fabric's error text for `interface_error`/`unresolved`; null otherwise. */
+  error: string | null;
+}
+
+/** Written by the weekly ACI job, Dell only; absent/null = never scanned, `nics: []` = none up. */
+export interface ServerAci {
+  observed_at: string;
+  fabric: string | null;
+  nics: AciNic[];
+}
+
 // Detail shape — GET /api/v1/servers/{id}
 
 export interface ServerIdentity {
@@ -373,6 +404,7 @@ export interface ServerDetail {
   vm_host: VmHost | null;
   warranty?: Warranty | null;
   warranty_expiring_days?: number;
+  aci?: ServerAci | null;
   /** Dotted paths the most recent collection could not read; the stored
    * value there is carried forward or the model's zero, never a reading. */
   unread_fields: string[];

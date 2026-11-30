@@ -49,6 +49,7 @@ token, everything works except events, which answer `403`.
 | The physical server (and CPU) a KubeVirt VM runs on | `GET /api/v1/servers/{id}/vm-host` |
 | What happened to a server or the fleet | `GET /api/v1/events`, `GET /api/v1/servers/{id}/events` |
 | What the rename sweep did (renamed, dry run, no conf matched) | `GET /api/v1/events?event_type=RENAME_REQUESTED` (`data.outcome`, `data.name_to`, `data.nearest_confs`) |
+| Which ACI leaf / port / AEP a Dell server's NICs are cabled to | `GET /api/v1/servers/{id}` (`aci.nics[]`); what changed: `GET /api/v1/events?event_type=ACI_CHANGED` |
 | Servers to provision a BareMetalHost on | `GET /api/v1/servers/available` to look, `POST` to take one - see the warning below |
 | Server configurations (specs) | `GET /api/v1/confs`, `GET /api/v1/confs/{conf_id}` |
 | Why a health verdict exists | `GET /api/v1/health-policies`, `GET /api/v1/classification-rules` |

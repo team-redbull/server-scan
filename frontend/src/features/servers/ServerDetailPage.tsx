@@ -134,7 +134,13 @@ export function ServerDetailPage() {
                 unreadFields={data.unread_fields}
               />
             )}
-            {activeTab === "connectivity" && <ConnectivityTab connectivity={data.connectivity} />}
+            {activeTab === "connectivity" && (
+              <ConnectivityTab
+                connectivity={data.connectivity}
+                vendor={data.identity.vendor}
+                aci={data.aci}
+              />
+            )}
             {activeTab === "history" && canReadAudit && <HistoryTab serverId={data.id} />}
           </div>
         </>

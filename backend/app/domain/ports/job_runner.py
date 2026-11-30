@@ -8,6 +8,8 @@ from typing import Protocol
 TRIGGER_LABEL = "server-scan.io/triggerable"
 TRIGGER_WARNING_ANNOTATION = "server-scan.io/trigger-warning"
 TRIGGERED_BY_ANNOTATION = "server-scan.io/triggered-by"
+# The arguments a "run without cache" appends; only the chart sets them, never a caller.
+NO_CACHE_ARGS_ANNOTATION = "server-scan.io/no-cache-args"
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +81,7 @@ class CronJobInfo:
         enabled (bool): Whether the deployment's `values.yaml` turns this job on; a CronJob the
             catalog does not know counts as enabled.
         deployed (bool): Whether the CronJob exists in the cluster (a disabled one does not).
+        no_cache_available (bool): The CronJob offers a run that first drops its caches.
     """
 
     name: str
@@ -91,6 +94,7 @@ class CronJobInfo:
     jobs: tuple[JobInfo, ...] = ()
     enabled: bool = True
     deployed: bool = True
+    no_cache_available: bool = False
 
 
 class JobRunner(Protocol):
@@ -115,20 +119,22 @@ class JobRunner(Protocol):
         """
         ...
 
-    async def run(self, cronjob: str, *, triggered_by: str) -> JobInfo:
+    async def run(self, cronjob: str, *, triggered_by: str, no_cache: bool = False) -> JobInfo:
         """
         Create a Job from the CronJob's template, like `kubectl create job --from`.
 
         Args:
             cronjob (str): The CronJob name.
             triggered_by (str): The actor id, written onto the Job.
+            no_cache (bool): Append the CronJob's declared no-cache arguments.
 
         Returns:
             JobInfo: The new Job.
 
         Raises:
             NotFoundError: Not a triggerable CronJob of this namespace.
-            ConflictError: The CronJob already has a running Job.
+            ConflictError: The CronJob already has a running Job, or `no_cache` is asked of one
+                that declares no such arguments.
         """
         ...
 

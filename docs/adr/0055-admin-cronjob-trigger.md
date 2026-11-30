@@ -91,3 +91,13 @@ failure and a 10:20 to 10:40 retry read as one 40-minute run). `PodInfo` gained 
 `state.terminated.finishedAt` over the init and app containers of a Succeeded or Failed pod), `PodOut` and the SPA carry it, and each
 pod button reads `Logs · <suffix> · <phase> · 10:00 → 10:20 (20 min)`; a Job with more than one pod adds
 "N attempts, <total> in total". A running pod reads `→ running`; a finished one with no recorded end reads `→ end not recorded`. The fake runner seeds one retried UCS Central Job.
+
+## Update 2026-11-30: a run without cache
+
+A CronJob may declare `server-scan.io/no-cache-args` (space-separated). `POST /jobs/{cronjob}/run?no_cache=true`
+appends exactly those arguments to the first container of the created Job; the CronJob itself is not changed. The
+caller sends only the boolean, never arguments, so the endpoint cannot be used to run anything the chart did not
+write. A CronJob without the annotation answers 409, and the Jobs page offers the choice ("Normal run" or "Run
+without cache") only where `no_cache_available` is true. `JOB_TRIGGERED` records `no_cache: true`. Today only
+`collector-aci` declares it (ADR-0073). A platform copy of the chart must carry the annotation, or the choice does
+not appear.

@@ -1058,8 +1058,8 @@ Smaller ingest facts, moved here from `ingest.py`'s comments 2026-09-13:
   existing document by `(source_provider, BMC host)` and updates it in
   place (ADR-0037 decision 5); a never-answered host gets one document,
   given its serial when it first succeeds.
-- **The carry-forward set is explicit**: `maintenance` and `openshift`
-  are carried verbatim (this module never writes either);
+- **The carry-forward set is explicit**: `maintenance`, `reservation`, `openshift`
+  and `aci` (ADR-0073) are carried verbatim (this module never writes any of them);
   `classification` and `health` are carried and then overwritten only
   when the matching engine service was supplied; a first-seen server
   takes each model's zero value. **Tracked debt (`# ponytail:` in
@@ -2042,6 +2042,27 @@ request failed as a whole, or a server the answer left out, is not recorded, so 
 re-read just before it is sent (a server reserved, claimed or paused since selection is dropped) and recorded as soon
 as it returns; no new chunk starts after `runBudgetSeconds`. The job never builds a name.
 
+## ACI leaf-port map (ADR-0073)
+
+`tools.collect_aci` (collectors-chart CronJob `collector-aci`, weekly, off by default) is a job, not a collector: no
+provider, no `IngestService`. `AciMappingService` (`app.application.services.aci_mapping`) takes every Dell
+(`MongoServerRepository.aci_targets`) minus `INVENTORY_ACI_EXCLUDE_SERVERS`, maps its site to a fabric through
+`INVENTORY_ACI_SITE_FABRIC_MAP` only (unmapped = logged, skipped), reads each iDRAC's `DellSwitchConnections` with the
+OpenManage iDRAC login (`app.infrastructure.aci.idrac_switch`, `INVENTORY_ACI_IDRAC_CONCURRENCY` at once), repairs
+known MAC corruptions (`app.domain.services.aci.mac_candidates`), resolves each switch-port MAC through the MAC cache
+and then BCS `/leaf_port_by_mac` (`app.infrastructure.aci.bcs_client`: one JWT and pacing state per account, a 429
+rotates to the next one, within `INVENTORY_ACI_LOOKUP_BUDGET_SECONDS`), and reads each resolved port's AEP, policy,
+bindings and neighbours from `/interface_info` (cached `INVENTORY_ACI_INTERFACE_CACHE_DAYS`). Caches are
+`aci_mac_cache` and `aci_interface_cache` (`app.infrastructure.mongodb.aci_cache_repository`), successes only. A MAC
+older than `INVENTORY_ACI_MAC_CACHE_DAYS` (spread, `mac_is_due`), or whose port errors, is looked up again (link-down NICs excepted); the
+interface entry lives one day (ADR-0073 on invalidation).
+Each server's new `aci` is built by `build_nic`, which keeps last-known data for a skipped lookup or a failed port
+read, then written by `set_aci` with a revision CAS only when its content (all but `observed_at`) changed, with one
+`ACI_CHANGED` event. A server whose iDRAC read failed keeps its stored `aci`. Ingest, "Fetch now" and
+`/servers/available` carry the field forward and never re-read it: the BCS rate limit is the weekly job's. The
+Connectivity tab of a Dell server renders it grouped by leaf (`AciConnectivity.tsx`). Edge cases and their source
+are in the ADR.
+
 ## Confs: server configurations (ADR-0061)
 
 `GET /api/v1/confs` and `GET /api/v1/confs/{conf_id}` read the `confs` collection,
@@ -2082,7 +2103,8 @@ two adapters in `app/infrastructure/jobs/`: `KubernetesJobRunner` (plain `httpx`
 lifespan; `off` makes `GET /jobs` answer `enabled: false` and the others 404. A CronJob is triggerable only with
 the label `server-scan.io/triggerable: "true"` and only in the API pod's namespace (the prunes, the warranty sync, the rename sweep, and the collectors
 of a `server-scan-collectors` release in that namespace, ADR-0060); a running Job gives 409.
-`JobTriggerService` records `JOB_TRIGGERED`. The SPA's `/jobs` page (`features/jobs/`, hidden from non-admins by
+`JobTriggerService` records `JOB_TRIGGERED`. `?no_cache=true`
+appends the CronJob's `server-scan.io/no-cache-args` annotation to the Job (only `collector-aci` has one; 409 elsewhere). The SPA's `/jobs` page (`features/jobs/`, hidden from non-admins by
 `useIsAdmin()`, which is not the control) lists CronJobs, their Jobs and pods, a confirm dialog and a log pane
 that refreshes every 3 s while the Job is active. A collector's Job is retried under `backoffLimit` by a second pod of
 the *same* Job, so the Job's own start and end span every attempt: each pod button shows its attempt's own start, end and

@@ -18,16 +18,16 @@ class _Clock:
         return self.now
 
 
-async def test_nine_cronjobs_with_history_and_warnings() -> None:
+async def test_ten_cronjobs_with_history_and_warnings() -> None:
     cronjobs = await FakeJobRunner().list_cronjobs()
 
-    assert len(cronjobs) == 9
+    assert len(cronjobs) == 10
     warned = {c.name.removeprefix("server-scan-") for c in cronjobs if c.warning}
-    assert warned == {"collector-openmanage", "prune-events", "prune-servers"}
+    assert warned == {"collector-aci", "collector-openmanage", "prune-events", "prune-servers"}
     assert all(c.jobs and not c.active for c in cronjobs if c.deployed)
 
 
-async def test_the_two_collectors_shipped_off_are_switched_off_and_cannot_be_run() -> None:
+async def test_the_collectors_shipped_off_are_switched_off_and_cannot_be_run() -> None:
     runner = FakeJobRunner()
     off = [c for c in await runner.list_cronjobs() if not c.deployed]
 
@@ -113,3 +113,13 @@ async def test_no_two_seeded_jobs_or_pods_share_a_name() -> None:
         pods = [p.name for j in cronjob.jobs for p in j.pods]
         assert len(names) == len(set(names)), cronjob.name
         assert len(pods) == len(set(pods)), cronjob.name
+
+
+async def test_only_the_aci_job_runs_without_cache() -> None:
+    runner = FakeJobRunner()
+    offered = {c.name for c in await runner.list_cronjobs() if c.no_cache_available}
+
+    assert offered == {"server-scan-collector-aci"}
+    with pytest.raises(ConflictError):
+        await runner.run("server-scan-collector-oneview", triggered_by="dana", no_cache=True)
+    assert (await runner.run(offered.pop(), triggered_by="dana", no_cache=True)).state == "active"

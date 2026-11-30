@@ -35,6 +35,7 @@ function cronjob(name: string, over: object = {}) {
     active: false,
     enabled: true,
     deployed: true,
+    no_cache_available: false,
     jobs: [JOB],
     ...over,
   };
@@ -112,6 +113,39 @@ describe("JobsPage", () => {
     await vi.waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/jobs/r-prune-events/run",
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
+  });
+
+  it("offers a run without cache only where the job has one", async () => {
+    const fetchMock = stubFetch([
+      cronjob("r-collector-aci", { no_cache_available: true }),
+      cronjob("r-collector-oneview"),
+    ]);
+    renderPage();
+
+    const plain = await screen.findByRole("region", {
+      name: "r-collector-oneview",
+    });
+    fireEvent.click(within(plain).getByRole("button", { name: "Run job" }));
+    expect(screen.queryByRole("radio")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    const aci = screen.getByRole("region", { name: "r-collector-aci" });
+    fireEvent.click(within(aci).getByRole("button", { name: "Run job" }));
+    const dialog = screen.getByRole("dialog", { name: "Run r-collector-aci" });
+    expect(
+      within(dialog).getByRole("radio", { name: /Normal run/ }),
+    ).toBeChecked();
+    fireEvent.click(
+      within(dialog).getByRole("radio", { name: /Run without cache/ }),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Run job" }));
+
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/jobs/r-collector-aci/run?no_cache=true",
         expect.objectContaining({ method: "POST" }),
       );
     });

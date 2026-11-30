@@ -93,6 +93,9 @@ async def run_job(
     cronjob: str,
     actor: Annotated[Actor, Depends(require_admin)],
     service: Annotated[JobTriggerService, Depends(_service)],
+    no_cache: Annotated[
+        bool, Query(description="Drop the job's caches first (only where `no_cache_available`).")
+    ] = False,
 ) -> JobOut:
     """
     Create a Job from the CronJob, like `kubectl create job --from=cronjob/<name>`.
@@ -101,11 +104,13 @@ async def run_job(
         cronjob (str): The CronJob name.
         actor (Actor): The admin caller.
         service (JobTriggerService): Creates and records it.
+        no_cache (bool): Run without cache.
 
     Returns:
-        JobOut: The new Job (409 when one is already running, 404 when not triggerable).
+        JobOut: The new Job (409 when one is already running or `no_cache` is not offered, 404
+            when not triggerable).
     """
-    return JobOut.model_validate(await service.run(actor, cronjob))
+    return JobOut.model_validate(await service.run(actor, cronjob, no_cache=no_cache))
 
 
 @router.get("/{cronjob}/runs/{job}/pods/{pod}/logs", response_model=PodLogs)

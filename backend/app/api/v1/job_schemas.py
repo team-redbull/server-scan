@@ -51,6 +51,7 @@ class CronJobOut(BaseModel):
     jobs: list[JobOut]
     enabled: bool
     deployed: bool
+    no_cache_available: bool
 
 
 class JobsOverview(BaseModel):

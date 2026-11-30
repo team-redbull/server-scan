@@ -638,6 +638,37 @@ class MongoServerRepository:
         )
         return result.matched_count == 1
 
+    async def aci_targets(self) -> list[dict[str, Any]]:
+        """
+        Every Dell server's name, site, BMC host, revision and stored `aci`, for the ACI job.
+
+        Returns:
+            list[dict[str, Any]]: Projected documents, `_id` included, ordered by name.
+        """
+        cursor = self._collection.find(
+            {"identity.vendor": Vendor.DELL.value},
+            {"name": 1, "site_id": 1, "network.bmc.host": 1, "revision": 1, "aci": 1},
+        ).sort("name", 1)
+        return await cursor.to_list(length=None)
+
+    async def set_aci(self, server_id: str, aci: dict[str, Any], *, expected_revision: int) -> bool:
+        """
+        Write one server's `aci` with a revision CAS, bumping `revision` and `updated_at`.
+
+        Args:
+            server_id (str): The server's `_id`.
+            aci (dict[str, Any]): The new `Server.aci`, as JSON.
+            expected_revision (int): The revision the caller read.
+
+        Returns:
+            bool: False when the revision moved (a concurrent write); the caller retries.
+        """
+        result = await self._collection.update_one(
+            {"_id": server_id, "revision": expected_revision},
+            {"$set": {"aci": aci, "updated_at": _stored_form(utcnow())}, "$inc": {"revision": 1}},
+        )
+        return result.matched_count == 1
+
     async def count(self, filters: dict[str, object]) -> int:
         """
         Count servers matching a Mongo filter document.

@@ -16,9 +16,12 @@ _ATTEMPT = timedelta(minutes=20)
 _OPENMANAGE_WARNING = (
     "This run can restart an iDRAC (ADR-0050) when a Dell has every disk or NIC UNKNOWN."
 )
+_ACI_WARNING = "A cold run uses the BCS rate limit for hours; the weekly run retries anyway."
 _PRUNE_WARNING = "This run can permanently delete data (stale servers or audit events)."
 _RELEASE = "server-scan"
+_NO_CACHE = frozenset({f"{_RELEASE}-collector-aci"})
 _CRONJOBS: tuple[tuple[str, str, str | None], ...] = (
+    (f"{_RELEASE}-collector-aci", "17 1 * * 1", _ACI_WARNING),
     (f"{_RELEASE}-collector-fake", "*/30 * * * *", None),
     (f"{_RELEASE}-collector-intersight", "15 6 * * *", None),
     (f"{_RELEASE}-collector-kubevirt", "0 */3 * * *", None),
@@ -33,7 +36,10 @@ _CRONJOBS: tuple[tuple[str, str, str | None], ...] = (
 
 # Not deployed, as a collector with `enabled: false` in values.yaml is not.
 _DISABLED = frozenset(
-    {f"{_RELEASE}-collector-redfish-standalone", f"{_RELEASE}-collector-kubevirt"}
+    {
+        f"{_RELEASE}-collector-redfish-standalone",
+        f"{_RELEASE}-collector-kubevirt",
+    }
 )
 
 
@@ -56,7 +62,7 @@ class _FakeJob:
 
 @dataclass
 class FakeJobRunner:
-    """Eight believable CronJobs, a short history each, and a trigger that runs for 20 seconds."""
+    """Ten believable CronJobs, a short history each, and a trigger that runs for 20 seconds."""
 
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     _jobs: dict[str, list[_FakeJob]] = field(default_factory=dict)
@@ -181,29 +187,33 @@ class FakeJobRunner:
                     last_schedule_time=jobs[0].created_at if jobs else None,
                     last_successful_time=ok[0].finished_at if ok else None,
                     warning=warning,
+                    no_cache_available=name in _NO_CACHE,
                     active=any(j.active for j in jobs),
                     jobs=jobs,
                 )
             )
         return sorted(out, key=lambda c: c.name)
 
-    async def run(self, cronjob: str, *, triggered_by: str) -> JobInfo:
+    async def run(self, cronjob: str, *, triggered_by: str, no_cache: bool = False) -> JobInfo:
         """
         Start a fake Job that runs for 20 seconds and then succeeds.
 
         Args:
             cronjob (str): The CronJob name.
             triggered_by (str): The actor id.
+            no_cache (bool): Only the ACI job offers it.
 
         Returns:
             JobInfo: The new, active Job.
 
         Raises:
             NotFoundError: Not one of the fake CronJobs.
-            ConflictError: One of its Jobs is still running.
+            ConflictError: One of its Jobs is still running, or it has no run without cache.
         """
         if cronjob not in self._jobs or cronjob in _DISABLED:
             raise NotFoundError(f"No triggerable CronJob named {cronjob!r}.")
+        if no_cache and cronjob not in _NO_CACHE:
+            raise ConflictError(f"{cronjob} has no run without cache.")
         if any(self._info(j).active for j in self._jobs[cronjob]):
             raise ConflictError(f"{cronjob} already has a running Job.")
         name = manual_job_name(cronjob)

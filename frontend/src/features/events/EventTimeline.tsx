@@ -37,6 +37,7 @@ const TYPE_TINT: [prefix: string, tint: string][] = [
   ["CLASSIFICATION_", "--tint-major"],
   ["SERVER_RENAMED", "--tint-info"],
   ["RENAME_REQUESTED", "--tint-info"],
+  ["ACI_CHANGED", "--tint-info"],
   ["SERVER_CREATED", "--tint-healthy"],
 ];
 

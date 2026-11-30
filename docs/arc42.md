@@ -93,6 +93,7 @@ sense against them.
 | HPE OneView (one appliance) | in | Server profiles and complete per-server hardware over its REST API. The **only** HPE source — no iLO/Redfish pass at any generation (ADR-0022) |
 | Standalone BMCs | in | Per-server inventory over DMTF Redfish |
 | kubevirt-redfish (one facade per cluster) | in | OpenShift Virtualization VMs as Redfish ComputerSystems, HTTP Basic, one listing then per-VM reads (ADR-0058) |
+| BCS (internal REST backend in front of the Cisco ACI controllers) | in | A switch-port MAC's leaf and port, and that port's AEP, policy, static bindings and neighbours, for the weekly ACI job only; `/leaf_port_by_mac` rate-limited per account (ADR-0073) |
 | Operator's warranty collection (`MongoDB-Nitur.warranty-excel-new`, possibly another cluster) | in | `Serial` and `Warranty` (end date) per server, read-only (ADR-0070) |
 | Operator | in/out | React admin UI over the REST API |
 | Prometheus | out | `/metrics` |
@@ -114,6 +115,7 @@ read-only, and that is a safety property rather than a missing feature.
   (both `get_one()`, a single-object read, never a bulk one). The operator's
   warranty collection, read-only, from the API pod ("Fetch now"), the
   collectors (a server they create) and the monthly sync (ADR-0070).
+  BCS and each Dell iDRAC from the weekly ACI job's pod only (ADR-0073).
 - **A collector never talks to the API, and the API reaches a vendor only
   through `ServerInventoryProvider.get_one()` on those two endpoints.**
   MongoDB is otherwise the only thing connecting them. This is the single
@@ -148,6 +150,7 @@ read-only, and that is a safety property rather than a missing feature.
 | **Audit retention tool** (`tools/prune_events.py`) | Helm CronJob `collectors.auditRetention`, weekly, report-only until `reportOnly: false`. Deletes audit events (any type, `SERVER_PRUNED` included) older than `retentionDays` (default 180, 0 keeps everything), in bounded batches, and records one `AUDIT_PURGED` event (ADR-0045). |
 | **Warranty sync** (`tools/sync_warranty.py`) | Helm CronJob `warranty.sync`, monthly, on when a warranty URI or Secret is set. Copies each physical server's warranty end date from the operator's collection with a revision CAS, writing only a changed server; exits 1 on an unreadable or empty collection (ADR-0070). |
 | **Fleet rename sweep** (`tools/rename_fleet.py`) | Helm CronJob `renamer.job`, every 5 minutes, on when `renamer.url` and credentials are set. Sends free, reachable, unreserved, out-of-maintenance Dell (OpenManage) and Cisco (UCS Central) servers not named by the fleet convention to the renamer service's batch routes; report-only (`dry_run`) by default; one `RENAME_REQUESTED` event per answered server, which is also the 24 h cooldown (ADR-0071). |
+| **ACI leaf-port job** (`tools/collect_aci.py`) | Collectors-chart CronJob `collectors.aci`, weekly, off by default. Not a collector: reads each Dell iDRAC's `DellSwitchConnections` (the OpenManage iDRAC login), resolves each switch-port MAC to an ACI leaf and port through BCS (rate-limited, cached in `aci_mac_cache`/`aci_interface_cache`) and writes only `Server.aci`, with a revision CAS and only when changed; one `ACI_CHANGED` event per written server (ADR-0073). |
 | **Frontend** (`frontend/`) | React admin UI. Talks only to the backend API. |
 | **MongoDB** | Source of truth. |
 | **Redis** | Cache only, cache-aside, never authoritative. |
@@ -395,6 +398,8 @@ OpenShift namespace       (charts: deploy/helm/server-scan + the hub release of
 ├── CronJob  collector-openmanage           (3-hourly, opt-in)  │
 ├── CronJob  collector-redfish-standalone   (3-hourly, opt-in, ships suspended)
 ├── CronJob  collector-kubevirt             (the hub cluster's own VMs, ADR-0058)
+├── CronJob  collector-aci                  (weekly, opt-in; not a collector: iDRAC + BCS,
+│      writes only Server.aci, ADR-0073)
 │      all: envFrom the SAME api-config ConfigMap (config.existingConfigMap)
 │      + the collector Secret; no auth, no Redis; image tag pinned by hand
 ├── CronJob  prune-servers                  (03/09/15/21h, opt-in, report-only
@@ -410,6 +415,8 @@ OpenShift namespace       (charts: deploy/helm/server-scan + the hub release of
 ├── Secret   <release>-renamer-credentials  (from renamer.username/password, or renamer.existingSecret)
 ├── ConfigMap <release>-renamer-ca          (from renamer.caPem, when no renamer.caConfigMap is named)
 ├── Secret   <collectors-release>-collector-credentials  (rendered from values, or bring your own)
+├── Secret   <collectors-release>-aci-credentials  (BCS accounts, mounted by collector-aci only; or aci.existingSecret)
+├── ConfigMap <collectors-release>-aci-bcs-ca / -aci-idrac-ca  (from aci.bcsCaPem / aci.idracCaPem, when set)
 ├── MongoDB  ─┐  platform-provided, not deployed by this chart
 └── Redis    ─┘
 
@@ -515,7 +522,7 @@ collector does, and never call this platform's API.
 
 | Concept | Where it lives | The one-line version |
 |---|---|---|
-| **Domain model** | `domain/models` | `Server` composed of `identity`, `profile_template`, `hardware`, `network`, `connectivity`, `classification`, `health`, `maintenance`, `openshift`; plus `Site`, `Manager`, `ClassificationRule`, `HealthPolicy`, `AuditEvent`. `Vendor` is `dell`/`cisco`/`hp`/`standalone`/`kubevirt`; `InstallationType` is `HOSTED_CLUSTER`/`MCE`/`UPI`/`UNCLASSIFIED` |
+| **Domain model** | `domain/models` | `Server` composed of `identity`, `profile_template`, `hardware`, `network`, `connectivity`, `classification`, `health`, `maintenance`, `openshift`, `aci` (Dell, ADR-0073); plus `Site`, `Manager`, `ClassificationRule`, `HealthPolicy`, `AuditEvent`. `Vendor` is `dell`/`cisco`/`hp`/`standalone`/`kubevirt`; `InstallationType` is `HOSTED_CLUSTER`/`MCE`/`UPI`/`UNCLASSIFIED` |
 | **Error handling** | `exception_handlers` | RFC 9457 Problem Details, extended with a stable `code`, `request_id` and structured `details` (ADR-0002) |
 | **Persistence rules** | `infrastructure/mongodb` | Datetimes stored as ISO 8601 **strings**; range/cursor queries must compare against that type (ADR-0006 — this caused a real silent-wrong-results bug) |
 | **Search** | `domain/services/search_tokens` | Anchored, escaped prefix match over a multikey-indexed token array; structurally incapable of ReDoS or an unanchored scan (ADR-0004). Tokens are word-boundary **suffixes**, so the anchored query still finds a fragment from the middle of a name — `cisco-m6` matches `ocp-cisco-m6-bat-yam-…` (ADR-0025) |
@@ -636,6 +643,7 @@ of it.
 | 0070 | A physical server's warranty end date is copied from the operator's read-only `warranty-excel-new` collection (`MongoDB-Nitur`, `INVENTORY_WARRANTY_*`, Helm `warranty.*`), matched by serial, latest date winning, an empty date "not read": looked up when a collector creates a server, on "Fetch now" and by a monthly `warranty-sync` CronJob; stored as `Server.warranty`, never a health reason; the UI derives Expired / Expiring soon (90 days) / Active / Date not read / No record and filters on it |
 | 0071 | A 5-minute `rename-fleet` CronJob (`tools.rename_fleet`, Helm `renamer.*`, `INVENTORY_RENAMER_*`) sends free, reachable, unreserved, out-of-maintenance Dell (OpenManage, by iDRAC IP) and Cisco (UCS Central, by profile name) servers whose name is not `ocp-c<conf_id><marker>-mtl-<site>-<serial>` and does not contain `renamer.job.skipNameContains` (default `-mce-,-seed-`) to the renamer service's batch routes; report-only (`dry_run`) by default; one `RENAME_REQUESTED` event per answered server, which is also the 24 h cooldown |
 | 0072 | `INVENTORY_BLOCKED_USERS` (Helm `auth.blockedUsers`, live-mounted) refuses listed users whatever list or group admits them: checked after the LDAP bind (403, `LOGIN_DENIED` role `BLOCKED`) and on every request (`get_current_actor`, `/auth/me`), so a blocked user's session and personal token stop at once |
+| 0073 | A weekly `collector-aci` CronJob (`tools.collect_aci`, collectors chart `collectors.aci`, off by default, `INVENTORY_ACI_*`) maps every Dell NIC to its Cisco ACI leaf port: iDRAC `DellSwitchConnections` with the OpenManage iDRAC login, then BCS `/leaf_port_by_mac` (rate-limited, per-account pacing and rotation) and `/interface_info`; fabric only from `INVENTORY_ACI_SITE_FABRIC_MAP` (no probing); writes only `Server.aci` (revision CAS, skip unchanged, `ACI_CHANGED` audited), carried forward by ingest and never re-read by refresh or `/servers/available`; Dell Connectivity tab shows it by leaf |
 
 ---
 
@@ -701,6 +709,7 @@ go stale — treat its date as load-bearing.
 | Manual dependency maintenance | Dependabot was deliberately removed (ADR-0013), making pin currency and CVE checks a standing quarterly chore. |
 | **OneView's GPU field mapping is still unverified** | Validated against a live appliance 2026-09-07 (821 servers) — core count and profile paging both confirmed correct, and a real storage-mapping bug was found and fixed the same day — but that estate has no GPU-bearing HPE server, so the GPU product-name-matching rules (ADR-0022, "GPU matching") remain built against realistic spellings, not observed ones. Demoted from High: every other headline unknown that ADR listed is now settled. |
 | **Warranty depends on a collection another team writes** | ADR-0070 reads `MongoDB-Nitur.warranty-excel-new` as-is: a change of date format shows every date as "not read" (logged as `warranty.date_unread`), and a misnamed or emptied collection makes the monthly sync refuse to write (exit 1) rather than mark every server "no record". Renewals show only after the next sync or a "Fetch now". |
+| **The ACI job's BCS API is unverified live** | ADR-0073's BCS client (login body, `Error decoding token`, the 10/min 50/h per-account limit, response shapes) is built from the operator's brief of an earlier ~750-server run, not observed by this repo; the first real run is its field pass. A cold run takes hours (one paced lookup per MAC per account), and a MAC outside the fabric is looked up again every week until the server is in `INVENTORY_ACI_EXCLUDE_SERVERS`. |
 | **Four live-lookup paths still take the first match** | ADR-0069 (2026-11-25) fixed OpenManage's prefix-matching `$filter eq`, and its audit left the UCS Central name fallback (case-insensitive, first-wins), Redfish `get_one` (`servers[0]` when a serial matches nothing), the UCS Manager read at a stored DN (serial never compared) and Intersight's `Serial eq` (first row, not re-checked). Only the live recheck and "Fetch now" are affected, never the bulk collectors. |
 | **Intersight's `get_one()` owner-relation filters are unverified** | `ComputeBlade.Moid eq '...'`-style nested-property `$filter`s (ADR-0032) mirror the relation shape the fleet-wide join already parses from full rows, but have never been exercised as a filter expression against a live tenant. Affects only `GET /servers/available`'s live recheck for Intersight-sourced servers — the bulk collector's own join is untouched and unaffected. |
 | A new SSH credential and network path for the nodes-status job | ADR-0036: a private key shared across every node in a cluster, mounted into the nodes-status CronJob pod, with host-key verification deliberately off (matching the operator's own existing tooling). Scoped to the internal node network these jobs already run on; a spoofed node can at worst report a wrong `openshift.reported_name`, not execute anything with a different credential than the shared key already grants. |
@@ -754,4 +763,9 @@ go stale — treat its date as load-bearing.
 | **`OpenShiftState`** | Whether a cluster holds a server: `AVAILABLE` (nothing does — the default, and the only state reached by absence), `INSTALLED` (a cluster does), `INSTALLED_TO_INVENTORY` (an MCE holds it but no cluster does — the spare pool). Distinct from **classification**, which is what the *name* claims. |
 | **MCE hub** | A multicluster-engine cluster that provisions and manages other clusters. Runs both `nodes-status` jobs: `agents` for the fleet it manages, `nodes` for its own hardware. |
 | **Agent** | The `agent-install.openshift.io` custom resource an MCE creates per discovered host. Bound to a cluster or unbound; the `agents` job reads these. |
+| **ACI** | Cisco Application Centric Infrastructure: the data-centre fabric the Dell servers are cabled to. A **fabric** is one ACI domain; a server's fabric comes only from `INVENTORY_ACI_SITE_FABRIC_MAP` (ADR-0073). |
+| **Leaf** | An ACI top-of-rack switch a server's NIC plugs into; `leaf_dn` is its `topology/pod-<N>/node-<id>` DN. |
+| **AEP** | Attachable Entity Profile: the ACI object tying a leaf port to its VLAN domains. `Server.aci.nics[].mode` is derived from its name (`access` if it contains "access", else `trunk`). |
+| **vPC** | Virtual port-channel: one server's NICs bundled across a pair of leaves; `vpc_policy` is the port's policy group, stored as the fabric names it. |
+| **BCS** | The internal REST backend in front of the ACI controllers that the ACI job queries (`/leaf_port_by_mac`, rate-limited, and `/interface_info`). |
 | **Reconcile (membership)** | Each run claims what its cluster reports *and frees what it does not*, scoped to the servers already naming that cluster. Nothing in Kubernetes reports a removal, so this is the only thing that returns a server to `AVAILABLE`. |

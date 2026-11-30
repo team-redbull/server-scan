@@ -17,6 +17,7 @@ from app.infrastructure.jobs.manifest import (
     cronjob_info,
     job_info,
     manual_job_name,
+    no_cache_args,
     owned_by,
 )
 
@@ -272,21 +273,26 @@ class KubernetesJobRunner:
             )
         return sorted(out, key=lambda c: c.name)
 
-    async def run(self, cronjob: str, *, triggered_by: str) -> JobInfo:
+    async def run(self, cronjob: str, *, triggered_by: str, no_cache: bool = False) -> JobInfo:
         """
         Create a Job from the CronJob's template unless one of its Jobs is running.
 
         Args:
             cronjob (str): The CronJob name.
             triggered_by (str): The actor id, written onto the Job.
+            no_cache (bool): Append the CronJob's declared no-cache arguments.
 
         Returns:
             JobInfo: The new Job.
 
         Raises:
-            ConflictError: An owned Job already has a running pod.
+            ConflictError: An owned Job already has a running pod, or `no_cache` is asked of a
+                CronJob that declares none.
         """
         obj = await self._triggerable(cronjob)
+        extra = no_cache_args(obj) if no_cache else []
+        if no_cache and not extra:
+            raise ConflictError(f"{cronjob} has no run without cache.")
         for job in await self._owned_jobs(obj):
             if job_info(job, []).state in ("active", "pending"):
                 raise ConflictError(
@@ -296,10 +302,15 @@ class KubernetesJobRunner:
             {**obj, "metadata": {**obj["metadata"], "namespace": self._namespace}},
             name=manual_job_name(cronjob),
             triggered_by=triggered_by,
+            extra_args=extra,
         )
         created = (await self._call("POST", self._batch("jobs"), json=body)).json()
         logger.info(
-            "jobs.created", cronjob=cronjob, job=created["metadata"]["name"], by=triggered_by
+            "jobs.created",
+            cronjob=cronjob,
+            job=created["metadata"]["name"],
+            by=triggered_by,
+            no_cache=no_cache,
         )
         return job_info(created, [])
 
