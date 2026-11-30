@@ -1,10 +1,10 @@
 """CLI: map every Dell server's NICs to their ACI leaf ports into `Server.aci` (ADR-0073).
 
 Run weekly by the collectors chart's `collector-aci` CronJob (`concurrencyPolicy: Forbid`, so two
-runs never overlap). The iDRAC login is the OpenManage collector's (`INVENTORY_OME_BMC_*`).
+scheduled runs never overlap). The iDRAC login is the OpenManage one (`INVENTORY_OME_BMC_*`).
 
 Usage:
-    uv run python -m tools.collect_aci [--dry-run] [--purge-interface-cache]
+    uv run python -m tools.collect_aci [--dry-run] [--purge-interface-cache] [--purge-mac-cache]
 
 Exit codes: 0 done (per-server problems are logged, not fatal), 1 no BCS account could log in or
 no non-excluded Dell server was read (no BMC host, unmapped site or failed iDRAC read), 2 the
@@ -120,6 +120,7 @@ def build_config(settings: Settings, *, dry_run: bool) -> AciConfig:
         mac_fixups=parse_fixups(settings.aci_mac_fixups),
         idrac_concurrency=settings.aci_idrac_concurrency,
         interface_max_age=timedelta(days=settings.aci_interface_cache_days),
+        mac_max_age=timedelta(days=settings.aci_mac_cache_days),
         lookup_budget_seconds=settings.aci_lookup_budget_seconds,
         dry_run=dry_run,
     )
@@ -133,7 +134,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         argv (list[str] | None): Arguments, or None for `sys.argv`.
 
     Returns:
-        argparse.Namespace: `dry_run` and `purge_interface_cache`.
+        argparse.Namespace: `dry_run`, `purge_interface_cache` and `purge_mac_cache`.
     """
     parser = argparse.ArgumentParser(prog="python -m tools.collect_aci", description=__doc__)
     parser.add_argument(
@@ -143,6 +144,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--purge-interface-cache",
         action="store_true",
         help="drop every cached interface_info entry first (after a BCS outage poisoned it)",
+    )
+    parser.add_argument(
+        "--purge-mac-cache",
+        action="store_true",
+        help="drop every cached MAC -> leaf/port first (after leaves were renamed or moved)",
     )
     return parser.parse_args(argv)
 
@@ -168,6 +174,8 @@ def _log_summary(summary: AciRunSummary) -> None:
         mac_cache_hits=summary.mac_cache_hits,
         mac_lookups=summary.mac_lookups,
         mac_misses=summary.mac_misses,
+        mac_reverified=summary.mac_reverified,
+        mac_moved=summary.mac_moved,
         mac_skipped=summary.mac_skipped,
         stale_skipped=summary.stale_skipped,
         interface_cached=summary.interface_cached,
@@ -217,6 +225,7 @@ async def _run(args: argparse.Namespace) -> int:
         idrac_verify_tls=settings.ome_bmc_verify_tls,
         idrac_ca_bundle=settings.redfish_ca_bundle or None,
         interface_cache_days=settings.aci_interface_cache_days,
+        mac_cache_days=settings.aci_mac_cache_days,
         log_level=settings.log_level,
     )
     reader = IdracSwitchReader(
@@ -240,6 +249,10 @@ async def _run(args: argparse.Namespace) -> int:
             logger.warning("aci.interface_cache_purge_skipped", reason="--dry-run writes nothing")
         elif args.purge_interface_cache:
             logger.info("aci.interface_cache_purged", deleted=await cache.purge_interfaces())
+        if args.purge_mac_cache and args.dry_run:
+            logger.warning("aci.mac_cache_purge_skipped", reason="--dry-run writes nothing")
+        elif args.purge_mac_cache:
+            logger.info("aci.mac_cache_purged", deleted=await cache.purge_macs())
         await bcs.login()
         service = AciMappingService(
             repo=MongoServerRepository(mongo, cursor_secret=settings.cursor_secret),

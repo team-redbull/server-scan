@@ -894,10 +894,17 @@ API and writes an `aci` section onto the server. Each server whose `aci` changed
   fails otherwise. `jobTtlSeconds` (604800, 7 days) keeps a finished Job and its log until the next run.
 - **Mapping.** `siteFabricMap` maps a site code to its ACI fabric (`bat-yam: Fabric-A`); a Dell server whose site is
   not in it is logged as an error and skipped. `excludeServers` (exact names or substrings) and `macFixups` (corrupted
-  MAC -> true MAC, hand-verified) are optional; `idracConcurrency` (16) and `interfaceCacheDays` (7) are the other knobs.
+  MAC -> true MAC, hand-verified) are optional; `idracConcurrency` (16), `interfaceCacheDays` (1) and
+  `macCacheDays` (90) are the other knobs.
   `resources` is merged over the defaults, so overriding one key keeps the memory limit.
+- **Cache.** A moved cable is picked up by itself (a new switch-port MAC). After leaves are renamed, renumbered or
+  moved, run `oc debug cronjob/<release>-collector-aci -- python3 -m tools.collect_aci --purge-mac-cache`;
+  `--purge-interface-cache` drops the port answers. Without that, an entry is verified again after `macCacheDays`, or
+  at once when its port answers with an error; link-down NICs are not verified (ADR-0073). `oc debug` runs outside
+  `concurrencyPolicy`: check that no `collector-aci` Job is active first.
 - **Logs.** Every line is an `aci.*` event: `aci.config_loaded` (no secrets), one `aci.phase_*_done` per phase with
-  counts and seconds, `aci.mac_lookup_progress` every 25 BCS lookups (done, total, ETA, budget left), and
+  counts and seconds, `aci.mac_cache_changed` and `aci.mac_reverify_*` for cache checks, `aci.mac_lookup_progress` every
+  25 never-seen lookups (done, total, ETA, budget left), and
   `aci.run_completed` with every count and `errors_by_kind`. An unmapped site, a failed iDRAC read and a failed write
   are ERROR `aci.server_error` lines. `logLevel: DEBUG` (this job only, over `config.logLevel`) adds one line per
   iDRAC read, MAC lookup and BCS request. Read it with `oc logs job/<job> | grep aci.`.

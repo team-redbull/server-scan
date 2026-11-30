@@ -215,10 +215,12 @@ async def test_the_mac_cache_round_trips(aci_caches: MongoAciCacheRepository) ->
     await aci_caches.put_mac("Fabric-BAT|8c:44:a5:c1:af:51", "Leaf-201", "1/5/4")
     await aci_caches.put_mac("Fabric-TLV|8c:44:a5:c1:af:50", "Leaf-102", "1/37")
 
-    assert await aci_caches.mac_map() == {
+    cached = await aci_caches.mac_map()
+    assert {key: value[:2] for key, value in cached.items()} == {
         "Fabric-TLV|8c:44:a5:c1:af:50": ("Leaf-102", "1/37"),
         "Fabric-BAT|8c:44:a5:c1:af:51": ("Leaf-201", "1/5/4"),
     }
+    assert all(resolved_at for _, _, resolved_at in cached.values())
 
 
 async def test_the_interface_cache_honours_its_max_age(
@@ -305,3 +307,16 @@ async def test_a_document_without_an_aci_key_loads_as_none(
     assert loaded.aci is None
     [target] = await _repo(mongo_holder).aci_targets()
     assert "aci" not in target
+
+
+async def test_a_mac_can_be_forgotten_and_the_mac_cache_purged(
+    aci_caches: MongoAciCacheRepository,
+) -> None:
+    await aci_caches.put_mac("F|a", "Leaf-101", "1/36")
+    await aci_caches.put_mac("F|b", "Leaf-101", "1/37")
+
+    await aci_caches.delete_mac("F|a")
+
+    assert list(await aci_caches.mac_map()) == ["F|b"]
+    assert await aci_caches.purge_macs() == 1
+    assert await aci_caches.mac_map() == {}

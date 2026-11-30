@@ -61,6 +61,8 @@ export function AciConnectivity({ aci }: { aci: ServerAci | null | undefined }) 
   }
 
   const ok = aci.nics.filter((nic) => nic.status === "ok").length;
+  const groups = groupByLeaf(aci.nics);
+  const rows = Math.max(0, ...groups.map((group) => group.nics.length));
   const leaves = new Set(aci.nics.map((nic) => nic.leaf).filter((leaf) => leaf !== null));
 
   return (
@@ -78,9 +80,9 @@ export function AciConnectivity({ aci }: { aci: ServerAci | null | undefined }) 
       {aci.nics.length === 0 ? (
         <p className="text-gray-500">Scanned: no NIC with a link was found.</p>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {groupByLeaf(aci.nics).map((group) => (
-            <LeafCard key={group.leaf ?? "__unresolved__"} group={group} />
+        <div className="grid grid-cols-1 gap-x-4 md:grid-cols-2">
+          {groups.map((group) => (
+            <LeafCard key={group.leaf ?? "__unresolved__"} group={group} rows={rows} />
           ))}
         </div>
       )}
@@ -88,12 +90,19 @@ export function AciConnectivity({ aci }: { aci: ServerAci | null | undefined }) 
   );
 }
 
-function LeafCard({ group }: { group: LeafGroup }) {
+/** Cards share their grid rows (subgrid), so the n-th NIC of every leaf starts on the same line. */
+function LeafCard({ group, rows }: { group: LeafGroup; rows: number }) {
   return (
-    <div className="rounded-lg border border-gray-200 p-4 dark:border-gray-700" data-testid="leaf-group">
-      <h3 className="text-sm font-semibold">{group.leaf ?? "Not resolved in the fabric"}</h3>
-      {group.leafDn && <p className="text-xs text-gray-500">{group.leafDn}</p>}
-      <ul className="mt-3 space-y-3">
+    <div
+      className="mb-4 grid grid-rows-subgrid gap-y-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700"
+      style={{ gridRow: `span ${rows + 1}` }}
+      data-testid="leaf-group"
+    >
+      <div>
+        <h3 className="text-sm font-semibold">{group.leaf ?? "Not resolved in the fabric"}</h3>
+        {group.leafDn && <p className="text-xs text-gray-500">{group.leafDn}</p>}
+      </div>
+      <ul className="grid grid-rows-subgrid gap-y-3" style={{ gridRow: `span ${rows}` }}>
         {group.nics.map((nic) => (
           <AciNicItem key={nic.nic_fqdd} nic={nic} />
         ))}

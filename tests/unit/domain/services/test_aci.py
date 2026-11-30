@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from app.domain.models.aci import AciNic, AciNicStatus, ServerAci
@@ -20,6 +22,7 @@ from app.domain.services.aci import (
     is_interface_data,
     leaf_dn,
     mac_candidates,
+    mac_is_due,
     normalize_mac,
     parse_site_fabric_map,
     parse_switch_connections,
@@ -389,6 +392,27 @@ class TestConfigParsing:
         assert is_excluded("ocp-lab-dell-07", patterns)
         assert not is_excluded("ocp-prod-dell-07", patterns)
         assert not is_excluded("anything", [])
+
+
+class TestMacIsDue:
+    _NOW = datetime(2026, 12, 1, tzinfo=UTC)
+
+    def test_young_is_not_due_and_past_the_age_is(self) -> None:
+        age = timedelta(days=90)
+
+        assert not mac_is_due("F|a", (self._NOW - age * 0.7).isoformat(), self._NOW, age)
+        assert mac_is_due("F|a", (self._NOW - age).isoformat(), self._NOW, age)
+
+    def test_entries_resolved_together_expire_at_different_times(self) -> None:
+        age = timedelta(days=90)
+        resolved = (self._NOW - age * 0.875).isoformat()
+
+        due = [mac_is_due(f"F|{i}", resolved, self._NOW, age) for i in range(200)]
+
+        assert 0 < sum(due) < 200
+
+    def test_an_unreadable_time_is_due(self) -> None:
+        assert mac_is_due("F|a", "", self._NOW, timedelta(days=90))
 
 
 class TestReviewFixes:

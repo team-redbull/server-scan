@@ -178,7 +178,8 @@ class Settings(BaseSettings):
     aci_exclude_servers: str = ""
     aci_mac_fixups: str = ""
     aci_idrac_concurrency: int = Field(default=16, ge=1)
-    aci_interface_cache_days: float = Field(default=7.0, gt=0)
+    aci_interface_cache_days: float = Field(default=1.0, gt=0)
+    aci_mac_cache_days: float = Field(default=90.0, gt=0)
     aci_lookup_budget_seconds: float = Field(default=36000.0, gt=0)
 
     intersight_ip: str = ""

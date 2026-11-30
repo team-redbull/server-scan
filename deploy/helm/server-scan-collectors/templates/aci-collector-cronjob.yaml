@@ -80,7 +80,9 @@ spec:
                 - name: INVENTORY_ACI_IDRAC_CONCURRENCY
                   value: {{ ternary $aci.idracConcurrency 16 (hasKey $aci "idracConcurrency") | quote }}
                 - name: INVENTORY_ACI_INTERFACE_CACHE_DAYS
-                  value: {{ ternary $aci.interfaceCacheDays 7 (hasKey $aci "interfaceCacheDays") | quote }}
+                  value: {{ ternary $aci.interfaceCacheDays 1 (hasKey $aci "interfaceCacheDays") | quote }}
+                - name: INVENTORY_ACI_MAC_CACHE_DAYS
+                  value: {{ ternary $aci.macCacheDays 90 (hasKey $aci "macCacheDays") | quote }}
                 - name: INVENTORY_ACI_LOOKUP_BUDGET_SECONDS
                   value: {{ $budget | quote }}
                 # The iDRAC login and port are the OpenManage collector's; TLS is aci's own (falls back to ome's).

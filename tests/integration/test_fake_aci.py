@@ -74,7 +74,9 @@ async def test_every_status_and_shape_appears_across_the_sample(
 ) -> None:
     servers = await _seeded(mongo_holder)
     dell = [s for s in servers if s.identity.vendor is Vendor.DELL]
-    nics = [n for s in dell if s.aci is not None for n in s.aci.nics]
+    # Fixed ids: seeded ids are random, and a 2% status can be missing from one random sample.
+    fixed = [s.model_copy(update={"id": f"srv_{i}"}) for i, s in enumerate(dell * 5) if s.site_id]
+    nics = [n for s in fixed if (aci := aci_for(s)) is not None for n in aci.nics]
 
     assert {n.status for n in nics} == set(AciNicStatus)
     for nic in nics:

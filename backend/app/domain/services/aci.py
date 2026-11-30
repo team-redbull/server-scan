@@ -1,13 +1,15 @@
 """Pure rules of the weekly ACI leaf-port map (ADR-0073): MAC repair, leaf DN, port mode, merge.
 
-Every rule here was learned on a real ~750-server fleet; ADR-0073 keeps the provenance.
+The parsing and mapping rules here were learned on a real ~750-server fleet (provenance: ADR-0073).
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -184,6 +186,30 @@ def mac_candidates(raw: str, fixups: Mapping[str, str]) -> list[str]:
     if len(groups[-1]) == 1:
         return [f"{mac}0", mac]
     return [mac]
+
+
+def mac_is_due(key: str, resolved_at: str, now: datetime, max_age: timedelta) -> bool:
+    """
+    Whether a cached MAC resolution should be looked up again (ADR-0073).
+
+    Each key expires at its own point in the last quarter of `max_age`, so entries resolved
+    together are not all re-verified in one run against the rate limit.
+
+    Args:
+        key (str): `<fabric>|<mac>`.
+        resolved_at (str): When it was last resolved, ISO 8601; unreadable counts as due.
+        now (datetime): The current time.
+        max_age (timedelta): The longest an entry is trusted.
+
+    Returns:
+        bool: True when it is old enough to verify.
+    """
+    try:
+        age = now - datetime.fromisoformat(resolved_at)
+    except (ValueError, TypeError):
+        return True
+    fraction = int.from_bytes(hashlib.sha256(key.encode()).digest()[:2]) / 0xFFFF
+    return age >= max_age * (0.75 + 0.25 * fraction)
 
 
 def leaf_dn(leaf: str) -> str | None:

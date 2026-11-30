@@ -6,7 +6,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.application.services.aci_mapping import ACI_ACTOR, AciConfig, AciMappingService
+from app.application.services.aci_mapping import (
+    ACI_ACTOR,
+    AciConfig,
+    AciMappingService,
+    AciRunSummary,
+)
 from app.domain.enums import Vendor
 from app.domain.models.aci import AciNic, AciNicStatus, ServerAci
 from app.domain.models.audit_event import Actor, EventType
@@ -89,14 +94,17 @@ class _Repo:
 
 @dataclass
 class _Cache:
-    macs: dict[str, tuple[str, str]] = field(default_factory=dict)
+    macs: dict[str, tuple[str, str, str]] = field(default_factory=dict)
     interfaces: dict[str, dict[str, Any]] = field(default_factory=dict)
 
-    async def mac_map(self) -> dict[str, tuple[str, str]]:
+    async def mac_map(self) -> dict[str, tuple[str, str, str]]:
         return dict(self.macs)
 
     async def put_mac(self, key: str, leaf: str, port: str) -> None:
-        self.macs[key] = (leaf, port)
+        self.macs[key] = (leaf, port, datetime.now(UTC).isoformat())
+
+    async def delete_mac(self, key: str) -> None:
+        self.macs.pop(key, None)
 
     async def interface_map(self, max_age: timedelta) -> dict[str, dict[str, Any]]:
         return dict(self.interfaces)
@@ -180,7 +188,7 @@ async def test_writes_a_first_scan_caches_it_and_audits_it() -> None:
     assert [n.nic_fqdd for n in aci.nics] == ["NIC.Integrated.1-1-1"]
     assert aci.nics[0].leaf_dn == "topology/pod-1/node-101"
     assert aci.nics[0].mode == "trunk"
-    assert cache.macs == {f"Fabric-A|{_MAC_A}": ("Leaf-101-F1-P1-R1-U01", "1/36")}
+    assert cache.macs[f"Fabric-A|{_MAC_A}"][:2] == ("Leaf-101-F1-P1-R1-U01", "1/36")
     assert list(cache.interfaces) == ["Fabric-A|topology/pod-1/node-101|36"]
     assert audit.events[0]["type"] is EventType.ACI_CHANGED
     assert audit.events[0]["actor"] == ACI_ACTOR
@@ -505,3 +513,83 @@ async def test_an_unread_switch_mac_keeps_the_stored_nic() -> None:
     assert fabric.looked_up == []
     assert summary.unchanged == 1
     assert repo.writes == []
+
+
+_OLD = "2020-01-01T00:00:00+00:00"
+
+
+def _cached_mac(leaf: str, port: str, resolved_at: str) -> _Cache:
+    return _Cache(macs={f"Fabric-A|{_MAC_A}": (leaf, port, resolved_at)})
+
+
+async def _run_one(cache: _Cache, fabric: _Fabric) -> tuple[_Repo, AciRunSummary]:
+    repo = _Repo([_doc("dell-01")])
+    reader = _Reader({"10.0.0.1": SwitchReading(_conns(_MAC_A))})
+    service, *_ = _service(repo, reader, fabric, cache)
+    return repo, await service.run()
+
+
+async def test_a_fresh_cached_mac_is_not_looked_up_again() -> None:
+    cache = _cached_mac("Leaf-101", "1/36", datetime.now(UTC).isoformat())
+    fabric = _Fabric()
+
+    await _run_one(cache, fabric)
+
+    assert fabric.looked_up == []
+
+
+async def test_an_old_cached_mac_is_verified_and_a_move_is_followed() -> None:
+    cache = _cached_mac("Leaf-101", "1/36", _OLD)
+    fabric = _Fabric({_MAC_A: _resolved("Leaf-205", "1/7")})
+
+    repo, summary = await _run_one(cache, fabric)
+
+    assert (summary.mac_reverified, summary.mac_moved) == (1, 1)
+    assert repo.docs[0]["aci"]["nics"][0]["leaf"] == "Leaf-205"
+    assert cache.macs[f"Fabric-A|{_MAC_A}"][:2] == ("Leaf-205", "1/7")
+
+
+async def test_a_rate_limited_verification_keeps_the_cached_answer() -> None:
+    cache = _cached_mac("Leaf-101", "1/36", _OLD)
+    fabric = _Fabric({_MAC_A: LeafPort(LookupKind.SKIPPED, detail="every account rate-limited")})
+
+    repo, summary = await _run_one(cache, fabric)
+
+    assert summary.mac_reverified == 0
+    assert repo.docs[0]["aci"]["nics"][0]["leaf"] == "Leaf-101"
+    assert cache.macs[f"Fabric-A|{_MAC_A}"][2] == _OLD
+
+
+async def test_an_old_mac_the_fabric_no_longer_knows_is_forgotten() -> None:
+    cache = _cached_mac("Leaf-101", "1/36", _OLD)
+
+    repo, _ = await _run_one(cache, _Fabric())
+
+    assert cache.macs == {}
+    assert repo.docs[0]["aci"]["nics"][0]["status"] == "unresolved"
+
+
+async def test_a_port_error_on_a_cached_mac_looks_the_mac_up_again() -> None:
+    cache = _cached_mac("Leaf-101", "1/36", datetime.now(UTC).isoformat())
+    fabric = _Fabric({_MAC_A: _resolved("Leaf-205", "1/7")})
+    fabric.info = InterfaceInfo(InterfaceKind.ERROR, {}, "might not be ethernet")
+
+    repo, summary = await _run_one(cache, fabric)
+
+    assert fabric.looked_up == [_MAC_A]
+    assert summary.mac_moved == 1
+    assert repo.docs[0]["aci"]["nics"][0]["leaf"] == "Leaf-205"
+
+
+async def test_a_link_down_nic_is_never_reverified_even_when_old_or_erroring() -> None:
+    cache = _cached_mac("Leaf-101", "1/36", _OLD)
+    repo = _Repo([_doc("dell-01")])
+    reader = _Reader({"10.0.0.1": SwitchReading(_conns(_MAC_A, stale=True))})
+    fabric = _Fabric()
+    fabric.info = InterfaceInfo(InterfaceKind.ERROR, {}, "might not be ethernet")
+    service, *_ = _service(repo, reader, fabric, cache)
+
+    await service.run()
+
+    assert fabric.looked_up == []
+    assert f"Fabric-A|{_MAC_A}" in cache.macs

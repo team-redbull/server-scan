@@ -36,6 +36,7 @@ from app.domain.services.aci import (
     is_excluded,
     leaf_dn,
     mac_candidates,
+    mac_is_due,
     normalize_mac,
 )
 from app.utils.timeutil import utcnow
@@ -69,12 +70,16 @@ class AciRepository(Protocol):
 class AciCache(Protocol):
     """The MAC and interface caches."""
 
-    async def mac_map(self) -> dict[str, tuple[str, str]]:
-        """Every cached MAC resolution."""
+    async def mac_map(self) -> dict[str, tuple[str, str, str]]:
+        """Every cached MAC resolution: (leaf, port, resolved_at)."""
         ...
 
     async def put_mac(self, key: str, leaf: str, port: str) -> None:
         """Remember one MAC."""
+        ...
+
+    async def delete_mac(self, key: str) -> None:
+        """Forget one MAC."""
         ...
 
     async def interface_map(self, max_age: timedelta) -> dict[str, dict[str, Any]]:
@@ -133,6 +138,7 @@ class AciConfig:
         mac_fixups (Mapping[str, str]): Corrupted MAC -> true MAC, normalized.
         idrac_concurrency (int): iDRACs read at once.
         interface_max_age (timedelta): The interface cache's time to live.
+        mac_max_age (timedelta): The longest a cached MAC resolution is trusted unverified.
         lookup_budget_seconds (float): Wall clock for rate-limited lookups; the rest wait a week.
         dry_run (bool): Read and resolve, but write nothing (caches included).
     """
@@ -141,7 +147,8 @@ class AciConfig:
     exclude: list[str] = field(default_factory=list)
     mac_fixups: Mapping[str, str] = field(default_factory=dict)
     idrac_concurrency: int = 16
-    interface_max_age: timedelta = timedelta(days=7)
+    interface_max_age: timedelta = timedelta(days=1)
+    mac_max_age: timedelta = timedelta(days=90)
     lookup_budget_seconds: float = 36000.0
     dry_run: bool = False
 
@@ -170,6 +177,8 @@ class AciRunSummary:
         unchanged (int): Servers whose `aci` content was already current.
         conflicts (int): Servers still changing after every CAS attempt.
         seconds (int): The run's wall clock.
+        mac_reverified (int): Cached MACs looked up again (old, or their port errored).
+        mac_moved (int): Of those, now on another leaf or port, or unknown to the fabric.
         errors (list[str]): One line per problem.
     """
 
@@ -191,6 +200,8 @@ class AciRunSummary:
     unchanged: int = 0
     conflicts: int = 0
     seconds: int = 0
+    mac_reverified: int = 0
+    mac_moved: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -341,7 +352,7 @@ class AciMappingService:
 
     async def _resolve_macs(
         self, targets: list[_Target], summary: AciRunSummary, deadline: float
-    ) -> dict[tuple[str, str], LeafPort]:
+    ) -> tuple[dict[tuple[str, str], LeafPort], dict[tuple[str, str], str]]:
         """
         Resolve every switch-port MAC: cache first, then paced BCS lookups within the budget.
 
@@ -351,12 +362,15 @@ class AciMappingService:
             deadline (float): Monotonic time after which no lookup starts.
 
         Returns:
-            dict[tuple[str, str], LeafPort]: (fabric, normalized MAC) -> answer; a link-down NIC
-                with no cached answer is absent (not looked up).
+            tuple: (fabric, normalized MAC) -> answer, a link-down NIC with no cached answer
+                absent; and the keys answered from cache and not verified -> their cached MAC.
         """
         cached = await self._cache.mac_map()
         results: dict[tuple[str, str], LeafPort] = {}
         pending: dict[tuple[str, str], list[str]] = {}
+        unverified: dict[tuple[str, str], str] = {}
+        due: dict[tuple[str, str], str] = {}
+        now = utcnow()
         for target in targets:
             for conn in target.connections:
                 if conn.switch_mac in (NO_LINK, UNREAD):
@@ -374,9 +388,15 @@ class AciMappingService:
                     continue
                 hit = next((c for c in candidates if f"{target.fabric}|{c}" in cached), None)
                 if hit is not None:
-                    leaf, port = cached[f"{target.fabric}|{hit}"]
+                    cache_key = f"{target.fabric}|{hit}"
+                    leaf, port, resolved_at = cached[cache_key]
                     results[key] = LeafPort(LookupKind.RESOLVED, leaf=leaf, port=port)
                     summary.mac_cache_hits += 1
+                    if conn.stale:
+                        continue
+                    unverified[key] = hit
+                    if mac_is_due(cache_key, resolved_at, now, self._config.mac_max_age):
+                        due[key] = hit
                 elif conn.stale:
                     summary.stale_skipped += 1
                 else:
@@ -417,7 +437,77 @@ class AciMappingService:
                 skipped=summary.mac_skipped,
                 reason="budget spent or every BCS account rate-limited; kept last known, next run",
             )
-        return results
+        # Never-seen MACs went first: they have no answer at all, an old entry still has one.
+        await self._reverify(due, results, summary, deadline)
+        for key in due:
+            unverified.pop(key, None)
+        return results, unverified
+
+    async def _reverify(
+        self,
+        keys: Mapping[tuple[str, str], str],
+        results: dict[tuple[str, str], LeafPort],
+        summary: AciRunSummary,
+        deadline: float,
+    ) -> set[tuple[str, str]]:
+        """
+        Look cached MACs up again; a skipped lookup keeps the cached answer.
+
+        Args:
+            keys (Mapping[tuple[str, str], str]): (fabric, reported MAC) -> the cached MAC.
+            results (dict[tuple[str, str], LeafPort]): Updated in place with changed answers.
+            summary (AciRunSummary): Counted into.
+            deadline (float): Monotonic time after which no lookup starts.
+
+        Returns:
+            set[tuple[str, str]]: The keys whose answer changed.
+        """
+        moved: set[tuple[str, str]] = set()
+        if keys:
+            logger.info("aci.mac_reverify_planned", to_verify=len(keys))
+        for done, ((fabric, mac), used) in enumerate(keys.items(), start=1):
+            if self._clock() >= deadline:
+                logger.warning("aci.mac_reverify_stopped", left=len(keys) - done + 1)
+                break
+            answer = await self._lookup(fabric, used, [used], summary)
+            logger.debug(
+                "aci.mac_looked_up",
+                fabric=fabric,
+                mac=used,
+                result=answer.kind.value,
+                leaf=answer.leaf,
+                port=answer.port,
+                detail=answer.detail,
+            )
+            if done % _PROGRESS_EVERY == 0:
+                logger.info("aci.mac_reverify_progress", done=done, total=len(keys))
+            if answer.kind is LookupKind.SKIPPED:
+                continue
+            summary.mac_reverified += 1
+            old = results[(fabric, mac)]
+            if answer.kind is LookupKind.RESOLVED and (answer.leaf, answer.port) == (
+                old.leaf,
+                old.port,
+            ):
+                continue
+            summary.mac_moved += 1
+            logger.warning(
+                "aci.mac_cache_changed",
+                fabric=fabric,
+                mac=used,
+                old_leaf=old.leaf,
+                old_port=old.port,
+                new_leaf=answer.leaf,
+                new_port=answer.port,
+            )
+            results[(fabric, mac)] = answer
+            moved.add((fabric, mac))
+            if answer.kind is LookupKind.MISS and not self._config.dry_run:
+                try:
+                    await self._cache.delete_mac(f"{fabric}|{used}")
+                except Exception as exc:  # a stale cache entry, never a lost run
+                    self._error(summary, "cache", used, f"{type(exc).__name__}: {exc}")
+        return moved
 
     async def _lookup(
         self, fabric: str, mac: str, candidates: list[str], summary: AciRunSummary
@@ -641,7 +731,7 @@ class AciMappingService:
             seconds=round(self._clock() - phase),
         )
         phase = self._clock()
-        macs = await self._resolve_macs(targets, summary, deadline)
+        macs, unverified = await self._resolve_macs(targets, summary, deadline)
         logger.info(
             "aci.phase_macs_done",
             cache_hits=summary.mac_cache_hits,
@@ -653,10 +743,28 @@ class AciMappingService:
         )
         phase = self._clock()
         interfaces = await self._interfaces(macs, summary, deadline)
+        # A port that errors may mean the leaf was renamed or moved: ask where its MAC is now.
+        suspect = {
+            (fabric, mac): used
+            for (fabric, mac), used in unverified.items()
+            if (
+                found := interfaces.get(
+                    (fabric, macs[(fabric, mac)].leaf or "", macs[(fabric, mac)].port or "")
+                )
+            )
+            and found.kind is InterfaceKind.ERROR
+        }
+        moved = await self._reverify(suspect, macs, summary, deadline)
+        if moved:
+            interfaces.update(
+                await self._interfaces({key: macs[key] for key in moved}, summary, deadline)
+            )
         logger.info(
             "aci.phase_interfaces_done",
             cached=summary.interface_cached,
             fetched=summary.interface_fetched,
+            macs_reverified=summary.mac_reverified,
+            macs_moved=summary.mac_moved,
             seconds=round(self._clock() - phase),
         )
         phase = self._clock()

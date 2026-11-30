@@ -49,11 +49,26 @@ exercised against the real BCS by this repo**: the client is built from the brie
 - **One server never stops the run** (as ADR-0062 for collectors): an iDRAC reader that raises, a malformed stored
   `aci`, or a failed write or audit for one server is logged and the run goes on. A CAS conflict rebuilds the
   section over the fresh stored one before retrying, so it never overwrites a newer write with a stale merge.
-- **Two Mongo caches, successes only:** `aci_mac_cache` (`<fabric>|<mac>` to leaf and port, kept forever: a switch
-  port's MAC is burned in) is written the moment a lookup resolves, so a killed run resumes from it;
-  `aci_interface_cache` (`<fabric>|<leaf_dn>|<interface>`) is reused for `INVENTORY_ACI_INTERFACE_CACHE_DAYS` (7).
-  Keys are `_id`, no index. `--purge-interface-cache` drops the second; `--dry-run` writes nothing, caches included.
-  A miss is never cached.
+- **Two Mongo caches, successes only.** `aci_mac_cache` (`<fabric>|<mac>` to leaf and port, with `resolved_at`) is
+  written the moment a lookup resolves, so a killed run resumes from it. `aci_interface_cache`
+  (`<fabric>|<leaf_dn>|<interface>`) is reused for `INVENTORY_ACI_INTERFACE_CACHE_DAYS` (1). Keys are `_id`, no
+  index. A miss is never cached; `--dry-run` writes nothing, caches included.
+- **How the caches are invalidated.** A cable moved to another port needs nothing: the iDRAC then reports that
+  port's own MAC, a different key. A change on the fabric side (a leaf renamed, renumbered or moved) keeps the MAC,
+  so three things cover it:
+  - a MAC older than `INVENTORY_ACI_MAC_CACHE_DAYS` (90) is looked up again (never a link-down NIC's), after the never-seen MACs and within
+    the same budget. Each key expires at its own point in the last quarter of that age, so entries resolved
+    together do not all hit the rate limit in one run. A skipped lookup keeps the cached answer; a miss deletes it;
+  - a cached MAC whose port answers `/interface_info` with an error is looked up again in the same run;
+  - `--purge-mac-cache` (after a known fabric change) and `--purge-interface-cache` drop either cache. Both are
+    skipped under `--dry-run`. By hand: `oc debug cronjob/<release>-collector-aci -- python3 -m tools.collect_aci
+    --purge-mac-cache`, which then runs a full pass. That bare pod is invisible to `concurrencyPolicy` and the Jobs
+    page, so first check no `collector-aci` Job is active.
+  Residual risk: a renumbered leaf whose old node number now belongs to another switch answers without an error and
+  is believed until the MAC is verified, up to 90 days.
+- **Why the interface lifetime is 1 day, not 7:** the job is weekly, so a 7-day entry from last week's run is still
+  a few minutes short of expiry and would be reused, leaving a port's AEP and mode up to two weeks old.
+  `/interface_info` is not rate-limited, and a day still covers a rerun after a killed job.
 - **A lookup budget:** `INVENTORY_ACI_LOOKUP_BUDGET_SECONDS` (36000), counted from the start of the run, stops
   starting new MAC and `interface_info` lookups, so a slow run still writes what it resolved before
   `activeDeadlineSeconds`; the rest keep their last-known data and are retried next week. The chart refuses a budget
@@ -65,7 +80,8 @@ exercised against the real BCS by this repo**: the client is built from the brie
 - **Logging, so a run can be followed from `oc logs`** (structlog, every event prefixed `aci.`): `config_loaded`
   (no secrets), `run_started`, one line per phase (`phase_selected`, `phase_idrac_done`, `phase_macs_done`,
   `phase_interfaces_done`, `phase_writes_done`, each with counts and seconds), `mac_lookup_progress` every 25
-  lookups (done, total, ETA, budget left), `bcs_rate_limited`, `server_written` with the change summary, and
+  never-seen lookups (done, total, ETA, budget left), `mac_reverify_planned`/`_progress`/`_stopped`,
+  `mac_cache_changed` (old and new leaf and port), `mac_cache_purged`, `bcs_rate_limited`, `server_written` with the change summary, and
   `run_completed` with every count and `errors_by_kind`. An unmapped site, a failed iDRAC read and a failed write
   are ERROR; other per-server problems WARNING. `collectors.aci.logLevel: DEBUG` adds one line per iDRAC read, MAC
   lookup and BCS request (status, bytes, ms), for this job only.
@@ -148,7 +164,9 @@ From the operator's brief (the ~750-server run) unless marked otherwise; `app.do
 
 - **The first run is cold and slow:** every MAC goes to BCS at ~20 s or more per lookup per account, so a
   1,000-NIC fleet needs several hours with one account (hence the 12 h deadline and the budget). Later runs hit
-  the MAC cache and look up only new or changed MACs.
+  the MAC cache and look up new MACs, MACs due for verification and cached MACs whose port errors. A run after
+  `--purge-mac-cache` is as slow as the first.
+- A port that errors every time (a `no node id in leaf name` leaf included) costs one lookup a week, like a miss.
 - **Every miss costs a lookup every week** until the server is excluded.
 - `INVENTORY_ACI_SITE_FABRIC_MAP` (`collectors.aci.siteFabricMap`) must be filled before enabling: an empty map is
   a configuration error (exit 2), a partial one skips every Dell on an unlisted site.

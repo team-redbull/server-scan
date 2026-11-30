@@ -702,8 +702,12 @@ collectors:
     macFixups: {}
     # iDRACs read at once.
     idracConcurrency: 16
-    # Days a resolved switch interface is reused before asking BCS again.
-    interfaceCacheDays: 7
+    # Days a switch interface answer is reused. Under the weekly schedule keep it below 7,
+    # or last week's entry still counts as fresh; /interface_info is not rate-limited.
+    interfaceCacheDays: 1
+    # Longest a MAC's leaf/port is trusted before it is looked up again (rate-limited, so
+    # entries expire spread over the last quarter). A port that errors is re-looked up at once.
+    macCacheDays: 90
     # Counted from the start of the run; keep at least an hour below
     # activeDeadlineSeconds for the interface lookups and writes (the render fails otherwise).
     lookupBudgetSeconds: 36000

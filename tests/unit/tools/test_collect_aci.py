@@ -107,7 +107,8 @@ def test_a_minimal_config_takes_the_defaults() -> None:
     config = build_config(_settings(), dry_run=False)
     assert config.exclude == []
     assert dict(config.mac_fixups) == {}
-    assert config.interface_max_age.days == 7
+    assert config.interface_max_age.days == 1
+    assert config.mac_max_age.days == 90
     assert config.dry_run is False
 
 

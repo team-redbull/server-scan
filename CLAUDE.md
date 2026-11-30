@@ -301,6 +301,7 @@ long form of each entry is in the 2026-09-13 archive.
 - **`Server.aci` is written only by the weekly ACI job** (ADR-0073, `tools.collect_aci`, not a provider): revision CAS,
   skipped when unchanged; `IngestService` carries it forward and "Fetch now"/`/servers/available` never re-read it (the BCS
   lookup is rate-limited per account). A server's fabric comes only from `INVENTORY_ACI_SITE_FABRIC_MAP`; unmapped = skipped.
+  The MAC cache is re-verified by age (90 d, spread) and on a port error; keep the interface cache's TTL below the week.
 - **`GET /servers/{id}` is cached per that server's revision, so it never embeds another document.** A VM's host
   (ADR-0059) is resolved by the uncached `GET /servers/{id}/vm-host`; the detail carries only `vm_host`'s names.
 - **Every call on the login path has a timeout, and a 503 says why** (ADR-0042). ldap3's sync
@@ -495,4 +496,8 @@ Moved to `docs/notes/session-log.md`: blocked users (ADR-0072) and the renamer's
 **Open:** BCS (bodies, token-expiry marker, rate limit) is unverified live by this repo: the first real run is its field
 pass (watch `aci.bcs_rate_limited`; the default pacing is above the documented 50/h). A cold first run takes hours.
 `collectors.aci.siteFabricMap` must be filled before enabling (empty = exit 2). Operator decided 2026-11-30: every role
-sees `aci`, bmhgen does not consume it, "Run job" is the only refresh (ADR-0073).
+sees `aci`, bmhgen does not consume it (ADR-0073). Added the same day: MAC-cache invalidation (`--purge-mac-cache`,
+`macCacheDays`), a 1-day interface cache, aligned leaf cards. **Next, agreed with the operator, a second PR:** a live
+Dell recheck on refresh and `/servers/available` (iDRAC plus `/interface_info` only, never `/leaf_port_by_mac`) and a
+CRITICAL health policy for a `HOSTED_CLUSTER` server with any linked NIC in `access` mode. That replaces ADR-0073's
+"no per-server refresh".
