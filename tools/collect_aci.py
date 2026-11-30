@@ -1,7 +1,7 @@
 """CLI: map every Dell server's NICs to their ACI leaf ports into `Server.aci` (ADR-0073).
 
-Run weekly by the collectors chart's `collector-aci` CronJob (`concurrencyPolicy: Forbid`, so two
-scheduled runs never overlap). The iDRAC login is the OpenManage one (`INVENTORY_OME_BMC_*`).
+Run weekly by the server-scan chart's `aci-map` CronJob (`concurrencyPolicy: Forbid`, so two
+scheduled runs never overlap). The iDRAC login is its own (`INVENTORY_ACI_IDRAC_*`).
 
 Usage:
     uv run python -m tools.collect_aci [--dry-run] [--purge-interface-cache] [--purge-mac-cache]
@@ -99,8 +99,8 @@ def build_config(settings: Settings, *, dry_run: bool) -> AciConfig:
             ("INVENTORY_ACI_BCS_URL", settings.aci_bcs_url),
             ("INVENTORY_ACI_BCS_ACCOUNTS", settings.aci_bcs_accounts.get_secret_value()),
             ("INVENTORY_ACI_SITE_FABRIC_MAP", settings.aci_site_fabric_map),
-            ("INVENTORY_OME_BMC_USERNAME", settings.ome_bmc_username),
-            ("INVENTORY_OME_BMC_PASSWORD", settings.ome_bmc_password.get_secret_value()),
+            ("INVENTORY_ACI_IDRAC_USERNAME", settings.aci_idrac_username),
+            ("INVENTORY_ACI_IDRAC_PASSWORD", settings.aci_idrac_password.get_secret_value()),
         )
         if not value.strip()
     ]
@@ -222,7 +222,7 @@ async def _run(args: argparse.Namespace) -> int:
         bcs_accounts=len(parse_accounts(settings.aci_bcs_accounts.get_secret_value())),
         bcs_verify_tls=settings.aci_bcs_verify_tls,
         bcs_ca_bundle=settings.aci_bcs_ca_bundle or None,
-        idrac_verify_tls=settings.ome_bmc_verify_tls,
+        idrac_verify_tls=settings.aci_idrac_verify_tls,
         idrac_ca_bundle=settings.redfish_ca_bundle or None,
         interface_cache_days=settings.aci_interface_cache_days,
         mac_cache_days=settings.aci_mac_cache_days,
@@ -230,12 +230,12 @@ async def _run(args: argparse.Namespace) -> int:
     )
     reader = IdracSwitchReader(
         credential=RedfishCredential(
-            name="ome-bmc",
-            username=settings.ome_bmc_username,
-            password=settings.ome_bmc_password.get_secret_value(),
+            name="aci-idrac",
+            username=settings.aci_idrac_username,
+            password=settings.aci_idrac_password.get_secret_value(),
         ),
-        port=settings.ome_bmc_port,
-        verify_tls=settings.ome_bmc_verify_tls,
+        port=settings.aci_idrac_port,
+        verify_tls=settings.aci_idrac_verify_tls,
         ca_bundle=settings.redfish_ca_bundle or None,
         connect_timeout=settings.redfish_connect_timeout_seconds,
         read_timeout=settings.redfish_read_timeout_seconds,

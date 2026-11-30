@@ -150,7 +150,7 @@ read-only, and that is a safety property rather than a missing feature.
 | **Audit retention tool** (`tools/prune_events.py`) | Helm CronJob `collectors.auditRetention`, weekly, report-only until `reportOnly: false`. Deletes audit events (any type, `SERVER_PRUNED` included) older than `retentionDays` (default 180, 0 keeps everything), in bounded batches, and records one `AUDIT_PURGED` event (ADR-0045). |
 | **Warranty sync** (`tools/sync_warranty.py`) | Helm CronJob `warranty.sync`, monthly, on when a warranty URI or Secret is set. Copies each physical server's warranty end date from the operator's collection with a revision CAS, writing only a changed server; exits 1 on an unreadable or empty collection (ADR-0070). |
 | **Fleet rename sweep** (`tools/rename_fleet.py`) | Helm CronJob `renamer.job`, every 5 minutes, on when `renamer.url` and credentials are set. Sends free, reachable, unreserved, out-of-maintenance Dell (OpenManage) and Cisco (UCS Central) servers not named by the fleet convention to the renamer service's batch routes; report-only (`dry_run`) by default; one `RENAME_REQUESTED` event per answered server, which is also the 24 h cooldown (ADR-0071). |
-| **ACI leaf-port job** (`tools/collect_aci.py`) | Collectors-chart CronJob `collectors.aci`, weekly, off by default. Not a collector: reads each Dell iDRAC's `DellSwitchConnections` (the OpenManage iDRAC login), resolves each switch-port MAC to an ACI leaf and port through BCS (rate-limited, cached in `aci_mac_cache`/`aci_interface_cache`) and writes only `Server.aci`, with a revision CAS and only when changed; one `ACI_CHANGED` event per written server (ADR-0073). |
+| **ACI leaf-port job** (`tools/collect_aci.py`) | `server-scan` chart CronJob `aci-map` (values `aci`), weekly, off by default. Not a collector: reads each Dell iDRAC's `DellSwitchConnections` (its own `aci.idracUsername` login), resolves each switch-port MAC to an ACI leaf and port through BCS (rate-limited, cached in `aci_mac_cache`/`aci_interface_cache`) and writes only `Server.aci`, with a revision CAS and only when changed; one `ACI_CHANGED` event per written server (ADR-0073). |
 | **Frontend** (`frontend/`) | React admin UI. Talks only to the backend API. |
 | **MongoDB** | Source of truth. |
 | **Redis** | Cache only, cache-aside, never authoritative. |
@@ -398,8 +398,6 @@ OpenShift namespace       (charts: deploy/helm/server-scan + the hub release of
 ├── CronJob  collector-openmanage           (3-hourly, opt-in)  │
 ├── CronJob  collector-redfish-standalone   (3-hourly, opt-in, ships suspended)
 ├── CronJob  collector-kubevirt             (the hub cluster's own VMs, ADR-0058)
-├── CronJob  collector-aci                  (weekly, opt-in; not a collector: iDRAC + BCS,
-│      writes only Server.aci, ADR-0073)
 │      all: envFrom the SAME api-config ConfigMap (config.existingConfigMap)
 │      + the collector Secret; no auth, no Redis; image tag pinned by hand
 ├── CronJob  prune-servers                  (03/09/15/21h, opt-in, report-only
@@ -414,9 +412,11 @@ OpenShift namespace       (charts: deploy/helm/server-scan + the hub release of
 │      asks the renamer to rename free Dell/Cisco servers, report-only by default, ADR-0071)
 ├── Secret   <release>-renamer-credentials  (from renamer.username/password, or renamer.existingSecret)
 ├── ConfigMap <release>-renamer-ca          (from renamer.caPem, when no renamer.caConfigMap is named)
+├── CronJob  aci-map                        (weekly, opt-in via aci.enabled; Dell NIC -> ACI leaf port,
+│      writes only Server.aci, ADR-0073)
+├── Secret   <release>-aci-credentials      (BCS accounts and the aci iDRAC login; mounted by aci-map only)
+├── ConfigMap <release>-aci-bcs-ca / -aci-idrac-ca  (from aci.bcsCaPem / aci.idracCaPem, when set)
 ├── Secret   <collectors-release>-collector-credentials  (rendered from values, or bring your own)
-├── Secret   <collectors-release>-aci-credentials  (BCS accounts, mounted by collector-aci only; or aci.existingSecret)
-├── ConfigMap <collectors-release>-aci-bcs-ca / -aci-idrac-ca  (from aci.bcsCaPem / aci.idracCaPem, when set)
 ├── MongoDB  ─┐  platform-provided, not deployed by this chart
 └── Redis    ─┘
 
@@ -643,7 +643,7 @@ of it.
 | 0070 | A physical server's warranty end date is copied from the operator's read-only `warranty-excel-new` collection (`MongoDB-Nitur`, `INVENTORY_WARRANTY_*`, Helm `warranty.*`), matched by serial, latest date winning, an empty date "not read": looked up when a collector creates a server, on "Fetch now" and by a monthly `warranty-sync` CronJob; stored as `Server.warranty`, never a health reason; the UI derives Expired / Expiring soon (90 days) / Active / Date not read / No record and filters on it |
 | 0071 | A 5-minute `rename-fleet` CronJob (`tools.rename_fleet`, Helm `renamer.*`, `INVENTORY_RENAMER_*`) sends free, reachable, unreserved, out-of-maintenance Dell (OpenManage, by iDRAC IP) and Cisco (UCS Central, by profile name) servers whose name is not `ocp-c<conf_id><marker>-mtl-<site>-<serial>` and does not contain `renamer.job.skipNameContains` (default `-mce-,-seed-`) to the renamer service's batch routes; report-only (`dry_run`) by default; one `RENAME_REQUESTED` event per answered server, which is also the 24 h cooldown |
 | 0072 | `INVENTORY_BLOCKED_USERS` (Helm `auth.blockedUsers`, live-mounted) refuses listed users whatever list or group admits them: checked after the LDAP bind (403, `LOGIN_DENIED` role `BLOCKED`) and on every request (`get_current_actor`, `/auth/me`), so a blocked user's session and personal token stop at once |
-| 0073 | A weekly `collector-aci` CronJob (`tools.collect_aci`, collectors chart `collectors.aci`, off by default, `INVENTORY_ACI_*`) maps every Dell NIC to its Cisco ACI leaf port: iDRAC `DellSwitchConnections` with the OpenManage iDRAC login, then BCS `/leaf_port_by_mac` (rate-limited, per-account pacing and rotation) and `/interface_info`; fabric only from `INVENTORY_ACI_SITE_FABRIC_MAP` (no probing); writes only `Server.aci` (revision CAS, skip unchanged, `ACI_CHANGED` audited), carried forward by ingest and never re-read by refresh or `/servers/available`; Dell Connectivity tab shows it by leaf |
+| 0073 | A weekly `aci-map` CronJob (`tools.collect_aci`, `server-scan` chart `aci`, off by default, `INVENTORY_ACI_*`) maps every Dell NIC to its Cisco ACI leaf port: iDRAC `DellSwitchConnections` with its own `aci.idracUsername` login, then BCS `/leaf_port_by_mac` (rate-limited, per-account pacing and rotation) and `/interface_info`; fabric only from `INVENTORY_ACI_SITE_FABRIC_MAP` (no probing); writes only `Server.aci` (revision CAS, skip unchanged, `ACI_CHANGED` audited), carried forward by ingest and never re-read by refresh or `/servers/available`; Dell Connectivity tab shows it by leaf |
 
 ---
 

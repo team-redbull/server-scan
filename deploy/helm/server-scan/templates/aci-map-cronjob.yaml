@@ -1,20 +1,17 @@
-{{- $c := .Values.collectors | default dict }}
-{{- $ome := $c.ome | default dict }}
-{{- $aci := $c.aci | default dict }}
+{{- /* Weekly ACI leaf-port map of the Dell servers (tools.collect_aci, ADR-0073). Not a collector. The platform repo's values.yaml may lack `aci` or some keys: a key that may be false or 0 is read with hasKey, the rest with `default`. */}}
+{{- $aci := .Values.aci | default dict }}
 {{- if $aci.enabled }}
-{{- /* Older platform values.yaml lack `aci` or some of its keys: a key that may be false or 0 is read with hasKey (`default` treats both as unset), the rest with `default`. */}}
-{{- $_ := required "collectors.aci.bcsUrl is required when collectors.aci.enabled (an https:// URL of the BCS API)." $aci.bcsUrl }}
+{{- $c := .Values.collectors | default dict }}
+{{- $_ := required "aci.bcsUrl is required when aci.enabled (an https:// URL of the BCS API)." $aci.bcsUrl }}
 {{- if not $aci.existingSecret }}
-{{- $_ := required "collectors.aci.bcsAccounts is required when collectors.aci.enabled and collectors.aci.existingSecret is unset." $aci.bcsAccounts }}
+{{- $_ := required "aci.bcsAccounts is required when aci.enabled and aci.existingSecret is unset." $aci.bcsAccounts }}
 {{- end }}
-{{- if not $c.existingSecret }}
-{{- $_ := required "collectors.ome.bmcUsername is required when collectors.aci.enabled: aci logs into the iDRACs with the ome block's account." $ome.bmcUsername }}
-{{- $_ := required "collectors.ome.bmcPassword is required when collectors.aci.enabled: aci logs into the iDRACs with the ome block's account." $ome.bmcPassword }}
-{{- end }}
+{{- $_ := required "aci.idracUsername is required when aci.enabled." $aci.idracUsername }}
+{{- $_ := required "aci.idracPassword is required when aci.enabled." $aci.idracPassword }}
 {{- $deadline := ternary $aci.activeDeadlineSeconds 43200 (hasKey $aci "activeDeadlineSeconds") | int }}
 {{- $budget := ternary $aci.lookupBudgetSeconds 36000 (hasKey $aci "lookupBudgetSeconds") | int }}
 {{- if gt $budget (sub $deadline 3600) }}
-{{- fail (printf "collectors.aci.lookupBudgetSeconds (%d) must be at most activeDeadlineSeconds - 3600 (%d): it counts from the start of the run, and the interface lookups and writes run after it." $budget (sub $deadline 3600)) }}
+{{- fail (printf "aci.lookupBudgetSeconds (%d) must be at most activeDeadlineSeconds - 3600 (%d): it counts from the start of the run, and the interface lookups and writes run after it." $budget (sub $deadline 3600)) }}
 {{- end }}
 {{- $fabrics := $aci.siteFabricMap | default dict }}
 {{- $pairs := list }}
@@ -22,16 +19,17 @@
 {{- $pairs = append $pairs (printf "%s=%v" $site (get $fabrics $site)) }}
 {{- end }}
 {{- $res := mergeOverwrite (dict "requests" (dict "cpu" "100m" "memory" "256Mi") "limits" (dict "memory" "1Gi")) (deepCopy ($aci.resources | default dict)) }}
-{{- $caCM := ternary (printf "%s-aci-bcs-ca" (include "collectors.fullname" .)) "" (not (empty $aci.bcsCaPem)) }}
-{{- $idracCM := ternary (printf "%s-aci-idrac-ca" (include "collectors.fullname" .)) "" (not (empty $aci.idracCaPem)) }}
-{{- $idracVerify := ternary $aci.idracVerifyTls (ternary $ome.bmcVerifyTls false (hasKey $ome "bmcVerifyTls")) (hasKey $aci "idracVerifyTls") }}
+{{- $caCM := ternary (printf "%s-aci-bcs-ca" .Release.Name) "" (not (empty $aci.bcsCaPem)) }}
+{{- $idracCM := ternary (printf "%s-aci-idrac-ca" .Release.Name) "" (not (empty $aci.idracCaPem)) }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: {{ include "collectors.fullname" . }}-collector-aci
+  name: {{ .Release.Name }}-aci-map
   labels:
-    app.kubernetes.io/name: {{ include "collectors.fullname" . }}-collector-aci
-    {{- include "collectors.labels" . | nindent 4 }}
+    server-scan.io/triggerable: "true"
+    app.kubernetes.io/name: {{ .Release.Name }}-aci-map
+    app.kubernetes.io/component: maintenance
+    app.kubernetes.io/part-of: server-scan
   annotations:
     # The Jobs page's "Run without cache" appends exactly these (ADR-0073).
     server-scan.io/no-cache-args: "--purge-mac-cache --purge-interface-cache"
@@ -55,12 +53,16 @@ spec:
           restartPolicy: Never
           automountServiceAccountToken: false
           containers:
-            - name: collector
-              image: {{ include "collectors.image" . | quote }}
-              imagePullPolicy: {{ include "collectors.pullPolicy" . }}
+            - name: aci-map
+              image: {{ include "serverScan.apiImage" . | quote }}
+              imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
               command: ["python3", "-m", "tools.collect_aci"]
               env:
-                {{- include "collectors.commonEnv" . | nindent 16 }}
+                - name: INVENTORY_ENVIRONMENT
+                  value: production
+                # No login here, so no AD settings or session secret in this pod.
+                - name: INVENTORY_AUTH_ENABLED
+                  value: "false"
                 {{- if $aci.logLevel }}
                 - name: INVENTORY_LOG_LEVEL
                   value: {{ $aci.logLevel | quote }}
@@ -87,28 +89,24 @@ spec:
                   value: {{ ternary $aci.macCacheDays 90 (hasKey $aci "macCacheDays") | quote }}
                 - name: INVENTORY_ACI_LOOKUP_BUDGET_SECONDS
                   value: {{ $budget | quote }}
-                # The iDRAC login and port are the OpenManage collector's; TLS is aci's own (falls back to ome's).
-                - name: INVENTORY_OME_BMC_PORT
-                  value: {{ ternary $ome.bmcPort 443 (hasKey $ome "bmcPort") | quote }}
-                - name: INVENTORY_OME_BMC_VERIFY_TLS
-                  value: {{ $idracVerify | quote }}
+                - name: INVENTORY_ACI_IDRAC_PORT
+                  value: {{ ternary $aci.idracPort 443 (hasKey $aci "idracPort") | quote }}
+                - name: INVENTORY_ACI_IDRAC_VERIFY_TLS
+                  value: {{ ternary $aci.idracVerifyTls false (hasKey $aci "idracVerifyTls") | quote }}
                 {{- if $idracCM }}
                 - name: INVENTORY_REDFISH_CA_BUNDLE
                   value: /etc/aci-idrac-ca/ca.pem
                 {{- end }}
-                {{- include "collectors.dbEnv" . | nindent 16 }}
+                {{- include "serverScan.dbEnv" . | nindent 16 }}
               envFrom:
                 - configMapRef:
-                    name: {{ include "collectors.configMapName" . }}
-                - secretRef:
-                    name: {{ include "collectors.credentialsSecretName" . }}
-                {{- /* BCS accounts live in their own Secret: the API pod mounts the shared one (ADR-0060). */}}
-                - secretRef:
-                    name: {{ $aci.existingSecret | default (printf "%s-aci-credentials" (include "collectors.fullname" .)) }}
-                {{- with include "collectors.authSecretName" . }}
+                    name: {{ .Release.Name }}-api-config
+                {{- with $aci.existingSecret }}
                 - secretRef:
                     name: {{ . }}
                 {{- end }}
+                - secretRef:
+                    name: {{ .Release.Name }}-aci-credentials
               resources:
                 {{- toYaml $res | nindent 16 }}
               {{- if or $caCM $idracCM }}
@@ -125,7 +123,13 @@ spec:
                 {{- end }}
               {{- end }}
               securityContext:
-                {{- include "collectors.securityContext" . | nindent 16 }}
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                seccompProfile:
+                  type: RuntimeDefault
           {{- if or $caCM $idracCM }}
           volumes:
             {{- if $caCM }}

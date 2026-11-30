@@ -2,8 +2,9 @@
 
 Three Helm charts. `helm/server-scan` is the platform — API, frontend,
 an optional MCP server, an optional "Run job" RBAC, the two prune CronJobs, an optional monthly
-warranty-sync CronJob (ADR-0070) and an optional 5-minute rename-fleet CronJob (ADR-0071). `helm/server-scan-collectors`
-holds every collector CronJob (ADR-0060) and the optional weekly ACI leaf-port job (ADR-0073): one release beside the platform for the vendor collectors, and one in
+warranty-sync CronJob (ADR-0070), an optional 5-minute rename-fleet CronJob (ADR-0071) and an optional weekly
+ACI leaf-port CronJob (ADR-0073). `helm/server-scan-collectors`
+holds every collector CronJob (ADR-0060): one release beside the platform for the vendor collectors, and one in
 every KubeVirt cluster for its VMs. This document covers both. `helm/nodes-status` is the pair of jobs that
 run *inside* every OpenShift cluster to report what it is using, one
 release per cluster; it has its own README, and the section below says
@@ -647,10 +648,52 @@ Kubernetes objects yet (no `GrafanaDashboard` CR, for instance); it is a
 plain export to import by hand or via your own GitOps path for
 Grafana-managed dashboards.
 
+## The ACI leaf-port job (ADR-0073)
+
+`aci` in the **`server-scan`** chart (**off by default**) is a weekly CronJob `<release>-aci-map` (`python -m
+tools.collect_aci`, Mondays 01:17). It is not a collector: it annotates the Dell servers already collected. It maps
+every Dell server's NICs to Cisco ACI leaf ports: it reads each iDRAC's DellSwitchConnections over Redfish, resolves each switch-port MAC through the internal BCS REST
+API and writes an `aci` section onto the server. Each server whose `aci` changed gets one `ACI_CHANGED` event (ADR-0073).
+
+- **Secrets, all creatable from values.** `bcsAccounts` (`user1:pass1,user2:pass2` or a JSON list
+  `[{"u":"user1","p":"pass1"}]`) renders into its **own** Secret `<release>-aci-credentials` as
+  `INVENTORY_ACI_BCS_ACCOUNTS`, mounted only by this CronJob: the shared collector-credentials Secret is also
+  mounted by the Route-exposed API pod (ADR-0060), so BCS passwords never go there. `aci.existingSecret` names a Secret
+  of yours with that key instead.
+- **iDRAC login.** `aci.idracUsername` and `aci.idracPassword` are required and are the only login the job uses
+  (`INVENTORY_ACI_IDRAC_*`, in `<release>-aci-credentials`); the collectors release's OpenManage one is never read.
+  `aci.idracPort` is 443.
+- **Required values.** With `enabled: true` the render fails unless `bcsUrl`, `idracUsername`, `idracPassword` and
+  `bcsAccounts` (unless `aci.existingSecret`) are set. `bcsUrl` must be `https://`: the job refuses http (exit 2).
+- **TLS, both sides.** `bcsVerifyTls` defaults to false (the BCS certificate is self-signed); paste the BCS CA into
+  `bcsCaPem` and set `bcsVerifyTls: true` (ConfigMap `<release>-aci-bcs-ca`, mounted at `/etc/aci-bcs-ca/ca.pem`,
+  `INVENTORY_ACI_BCS_CA_BUNDLE`). The iDRAC side: `idracVerifyTls` (default false) and `idracCaPem` (ConfigMap `<release>-aci-idrac-ca`, mounted at `/etc/aci-idrac-ca/ca.pem`,
+  `INVENTORY_REDFISH_CA_BUNDLE`), both for this CronJob only.
+- **Time.** BCS is rate-limited, so `backoffLimit` is 0 (next week retries) and `activeDeadlineSeconds` is 43200 (a
+  cold first run with one BCS account can take most of a night). `lookupBudgetSeconds` (36000) counts from the start of
+  the run and must stay at least an hour below `activeDeadlineSeconds` for the interface lookups and writes; the render
+  fails otherwise. `jobTtlSeconds` (604800, 7 days) keeps a finished Job and its log until the next run.
+- **Mapping.** `siteFabricMap` maps a site code to its ACI fabric (`bat-yam: Fabric-A`); a Dell server whose site is
+  not in it is logged as an error and skipped. `excludeServers` (exact names or substrings) and `macFixups` (corrupted
+  MAC -> true MAC, hand-verified) are optional; `idracConcurrency` (16), `interfaceCacheDays` (1) and
+  `macCacheDays` (90) are the other knobs.
+  `resources` is merged over the defaults, so overriding one key keeps the memory limit.
+- **Cache.** A moved cable is picked up by itself (a new switch-port MAC). After leaves are renamed, renumbered or
+  moved, use the Jobs page: "Run job" on `aci-map`, then "Run without cache" (both caches are cleared). From a
+  shell instead: `oc debug cronjob/<release>-aci-map -- python3 -m tools.collect_aci --purge-mac-cache`;
+  `--purge-interface-cache` drops the port answers. Without that, an entry is verified again after `macCacheDays`, or
+  at once when its port answers with an error; link-down NICs are not verified (ADR-0073). `oc debug` runs outside
+  `concurrencyPolicy`: check that no `aci-map` Job is active first.
+- **Logs.** Every line is an `aci.*` event: `aci.config_loaded` (no secrets), one `aci.phase_*_done` per phase with
+  counts and seconds, `aci.mac_cache_changed` and `aci.mac_reverify_*` for cache checks, `aci.mac_lookup_progress` every
+  25 never-seen lookups (done, total, ETA, budget left), and
+  `aci.run_completed` with every count and `errors_by_kind`. An unmapped site, a failed iDRAC read and a failed write
+  are ERROR `aci.server_error` lines. `logLevel: DEBUG` (this job only, over `config.logLevel`) adds one line per
+  iDRAC read, MAC lookup and BCS request. Read it with `oc logs job/<job> | grep aci.`.
+
 ## The collectors chart (ADR-0060)
 
-`helm/server-scan-collectors` holds every collector CronJob, the weekly ACI leaf-port job (`collectors.aci`, with its own
-`<release>-aci-credentials` Secret and CA ConfigMaps), the collector credentials Secret and the Redfish inventory. It runs the same `server-scan-api` image as the API, with another entrypoint. Every collector is off by
+`helm/server-scan-collectors` holds every collector CronJob, the collector credentials Secret and the Redfish inventory. It runs the same `server-scan-api` image as the API, with another entrypoint. Every collector is off by
 default; an empty values file renders nothing. The chart is deployed in two shapes:
 
 - **Beside the platform (the hub release)**, in the server-scan release's namespace, named `server-scan-collectors`
@@ -868,47 +911,6 @@ log then carries `idrac_reset.not_sent` lines with `outcome=would_reset` (or `sk
 blocking job ids) and nothing is sent. `cooldownHours` (12) is the least time between restarts of one server and
 `maxPerRun` (10, `0` = off) the most a run does; each real attempt is an `IDRAC_RESET` event. It uses
 `bmcUsername`/`bmcPassword`, which then needs the Configure Manager privilege on every iDRAC.
-
-`collectors.aci` (**off by default**) is a weekly CronJob (`python -m tools.collect_aci`, Mondays 01:17) that maps
-every Dell server's NICs to Cisco ACI leaf ports: it reads each iDRAC's DellSwitchConnections over Redfish with the
-`ome` block's `bmcUsername`/`bmcPassword` and `bmcPort` (the shared credentials Secret renders that login whenever
-`collectors.ome` exists, even with `ome.enabled: false`), resolves each switch-port MAC through the internal BCS REST
-API and writes an `aci` section onto the server. Each server whose `aci` changed gets one `ACI_CHANGED` event (ADR-0073).
-
-- **Secrets, all creatable from values.** `bcsAccounts` (`user1:pass1,user2:pass2` or a JSON list
-  `[{"u":"user1","p":"pass1"}]`) renders into its **own** Secret `<release>-aci-credentials` as
-  `INVENTORY_ACI_BCS_ACCOUNTS`, mounted only by the aci CronJob: the shared collector-credentials Secret is also
-  mounted by the Route-exposed API pod (ADR-0060), so BCS passwords never go there. `aci.existingSecret` names a Secret
-  of yours with that key instead. The iDRAC login stays in the shared Secret (`collectors.existingSecret` replaces it).
-- **Required values.** With `enabled: true` the render fails unless `bcsUrl` is set and, when the chart creates the
-  Secrets, `bcsAccounts` (no `aci.existingSecret`) and `ome.bmcUsername`/`ome.bmcPassword` (no
-  `collectors.existingSecret`). `bcsUrl` must be `https://`: the job refuses http (exit 2).
-- **TLS, both sides.** `bcsVerifyTls` defaults to false (the BCS certificate is self-signed); paste the BCS CA into
-  `bcsCaPem` and set `bcsVerifyTls: true` (ConfigMap `<release>-aci-bcs-ca`, mounted at `/etc/aci-bcs-ca/ca.pem`,
-  `INVENTORY_ACI_BCS_CA_BUNDLE`). The iDRAC side: `idracVerifyTls` (unset falls back to `ome.bmcVerifyTls`, default
-  false) and `idracCaPem` (ConfigMap `<release>-aci-idrac-ca`, mounted at `/etc/aci-idrac-ca/ca.pem`,
-  `INVENTORY_REDFISH_CA_BUNDLE`), both for this CronJob only.
-- **Time.** BCS is rate-limited, so `backoffLimit` is 0 (next week retries) and `activeDeadlineSeconds` is 43200 (a
-  cold first run with one BCS account can take most of a night). `lookupBudgetSeconds` (36000) counts from the start of
-  the run and must stay at least an hour below `activeDeadlineSeconds` for the interface lookups and writes; the render
-  fails otherwise. `jobTtlSeconds` (604800, 7 days) keeps a finished Job and its log until the next run.
-- **Mapping.** `siteFabricMap` maps a site code to its ACI fabric (`bat-yam: Fabric-A`); a Dell server whose site is
-  not in it is logged as an error and skipped. `excludeServers` (exact names or substrings) and `macFixups` (corrupted
-  MAC -> true MAC, hand-verified) are optional; `idracConcurrency` (16), `interfaceCacheDays` (1) and
-  `macCacheDays` (90) are the other knobs.
-  `resources` is merged over the defaults, so overriding one key keeps the memory limit.
-- **Cache.** A moved cable is picked up by itself (a new switch-port MAC). After leaves are renamed, renumbered or
-  moved, use the Jobs page: "Run job" on `collector-aci`, then "Run without cache" (both caches are cleared). From a
-  shell instead: `oc debug cronjob/<release>-collector-aci -- python3 -m tools.collect_aci --purge-mac-cache`;
-  `--purge-interface-cache` drops the port answers. Without that, an entry is verified again after `macCacheDays`, or
-  at once when its port answers with an error; link-down NICs are not verified (ADR-0073). `oc debug` runs outside
-  `concurrencyPolicy`: check that no `collector-aci` Job is active first.
-- **Logs.** Every line is an `aci.*` event: `aci.config_loaded` (no secrets), one `aci.phase_*_done` per phase with
-  counts and seconds, `aci.mac_cache_changed` and `aci.mac_reverify_*` for cache checks, `aci.mac_lookup_progress` every
-  25 never-seen lookups (done, total, ETA, budget left), and
-  `aci.run_completed` with every count and `errors_by_kind`. An unmapped site, a failed iDRAC read and a failed write
-  are ERROR `aci.server_error` lines. `logLevel: DEBUG` (this job only, over `config.logLevel`) adds one line per
-  iDRAC read, MAC lookup and BCS request. Read it with `oc logs job/<job> | grep aci.`.
 
 Every key but the required ones is read with a default, so the platform repo's `values.yaml` may omit them. Fill
 `siteFabricMap` before enabling: the job exits 2 (naming the variables) when it, `bcsUrl`, `bcsAccounts` or the iDRAC

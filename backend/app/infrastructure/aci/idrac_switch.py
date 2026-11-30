@@ -1,4 +1,4 @@
-"""Read one Dell iDRAC's `DellSwitchConnections` with the OpenManage login (ADR-0073)."""
+"""Read one Dell iDRAC's `DellSwitchConnections` with the ACI job's own login (ADR-0073)."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ class IdracSwitchReader:
         Bind the reader to the iDRAC login and TLS settings. No I/O happens here.
 
         Args:
-            credential (RedfishCredential): The OpenManage collector's iDRAC account.
+            credential (RedfishCredential): The ACI job's iDRAC account.
             port (int): HTTPS port every iDRAC answers on.
             verify_tls (bool): Verify the iDRAC certificate.
             ca_bundle (str | None): PEM bundle trusted in addition to the system store.
@@ -69,7 +69,7 @@ class IdracSwitchReader:
             port=self._port,
             credential=self._credential,
             verify_tls=self._verify_tls,
-            verify_tls_reason=None if self._verify_tls else "INVENTORY_OME_BMC_VERIFY_TLS is off",
+            verify_tls_reason=None if self._verify_tls else "INVENTORY_ACI_IDRAC_VERIFY_TLS is off",
             ca_bundle=self._ca_bundle,
             name=None,
         )

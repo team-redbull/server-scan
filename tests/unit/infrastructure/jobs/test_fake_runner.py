@@ -23,7 +23,7 @@ async def test_ten_cronjobs_with_history_and_warnings() -> None:
 
     assert len(cronjobs) == 10
     warned = {c.name.removeprefix("server-scan-") for c in cronjobs if c.warning}
-    assert warned == {"collector-aci", "collector-openmanage", "prune-events", "prune-servers"}
+    assert warned == {"aci-map", "collector-openmanage", "prune-events", "prune-servers"}
     assert all(c.jobs and not c.active for c in cronjobs if c.deployed)
 
 
@@ -119,7 +119,7 @@ async def test_only_the_aci_job_runs_without_cache() -> None:
     runner = FakeJobRunner()
     offered = {c.name for c in await runner.list_cronjobs() if c.no_cache_available}
 
-    assert offered == {"server-scan-collector-aci"}
+    assert offered == {"server-scan-aci-map"}
     with pytest.raises(ConflictError):
         await runner.run("server-scan-collector-oneview", triggered_by="dana", no_cache=True)
     assert (await runner.run(offered.pop(), triggered_by="dana", no_cache=True)).state == "active"

@@ -2044,11 +2044,11 @@ as it returns; no new chunk starts after `runBudgetSeconds`. The job never build
 
 ## ACI leaf-port map (ADR-0073)
 
-`tools.collect_aci` (collectors-chart CronJob `collector-aci`, weekly, off by default) is a job, not a collector: no
+`tools.collect_aci` (server-scan chart CronJob `aci-map`, weekly, off by default) is a job, not a collector: no
 provider, no `IngestService`. `AciMappingService` (`app.application.services.aci_mapping`) takes every Dell
 (`MongoServerRepository.aci_targets`) minus `INVENTORY_ACI_EXCLUDE_SERVERS`, maps its site to a fabric through
 `INVENTORY_ACI_SITE_FABRIC_MAP` only (unmapped = logged, skipped), reads each iDRAC's `DellSwitchConnections` with the
-OpenManage iDRAC login (`app.infrastructure.aci.idrac_switch`, `INVENTORY_ACI_IDRAC_CONCURRENCY` at once), repairs
+job's own iDRAC login (`app.infrastructure.aci.idrac_switch`, `INVENTORY_ACI_IDRAC_CONCURRENCY` at once), repairs
 known MAC corruptions (`app.domain.services.aci.mac_candidates`), resolves each switch-port MAC through the MAC cache
 and then BCS `/leaf_port_by_mac` (`app.infrastructure.aci.bcs_client`: one JWT and pacing state per account, a 429
 rotates to the next one, within `INVENTORY_ACI_LOOKUP_BUDGET_SECONDS`), and reads each resolved port's AEP, policy,
@@ -2104,7 +2104,7 @@ lifespan; `off` makes `GET /jobs` answer `enabled: false` and the others 404. A 
 the label `server-scan.io/triggerable: "true"` and only in the API pod's namespace (the prunes, the warranty sync, the rename sweep, and the collectors
 of a `server-scan-collectors` release in that namespace, ADR-0060); a running Job gives 409.
 `JobTriggerService` records `JOB_TRIGGERED`. `?no_cache=true`
-appends the CronJob's `server-scan.io/no-cache-args` annotation to the Job (only `collector-aci` has one; 409 elsewhere). The SPA's `/jobs` page (`features/jobs/`, hidden from non-admins by
+appends the CronJob's `server-scan.io/no-cache-args` annotation to the Job (only `aci-map` has one; 409 elsewhere). The SPA's `/jobs` page (`features/jobs/`, hidden from non-admins by
 `useIsAdmin()`, which is not the control) lists CronJobs, their Jobs and pods, a confirm dialog and a log pane
 that refreshes every 3 s while the Job is active. A collector's Job is retried under `backoffLimit` by a second pod of
 the *same* Job, so the Job's own start and end span every attempt: each pod button shows its attempt's own start, end and

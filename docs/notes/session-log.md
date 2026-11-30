@@ -8,6 +8,22 @@ is the narrative a session reads to pick up where the last one stopped.
 
 ---
 
+**2026-11-30 — ACI leaf-port map for Dell servers (ADR-0073).**
+
+**Branch `feat/aci-leaf-mapping`.** New weekly job `tools.collect_aci` (collectors chart `collectors.aci`, off by default,
+`INVENTORY_ACI_*`): iDRAC `DellSwitchConnections` (OME iDRAC login) -> BCS `/leaf_port_by_mac` (paced, multi-account) and
+`/interface_info` -> `Server.aci` (leaf, port, AEP, trunk/access, vPC policy, bindings, LLDP/CDP per NIC), Mongo caches
+`aci_mac_cache`/`aci_interface_cache`, `ACI_CHANGED` events, a Dell Connectivity tab grouped by leaf, seeded fake data.
+
+**Open:** BCS (bodies, token-expiry marker, rate limit) is unverified live by this repo: the first real run is its field
+pass (watch `aci.bcs_rate_limited`; the default pacing is above the documented 50/h). A cold first run takes hours.
+`collectors.aci.siteFabricMap` must be filled before enabling (empty = exit 2). Operator decided 2026-11-30: every role
+sees `aci`, bmhgen does not consume it (ADR-0073). Added the same day: MAC-cache invalidation (`--purge-mac-cache`,
+`macCacheDays`), a 1-day interface cache, aligned leaf cards, and the Jobs page's "Run without cache" (ADR-0055). **Next, agreed with the operator, a second PR:** a live
+Dell recheck on refresh and `/servers/available` (iDRAC plus `/interface_info` only, never `/leaf_port_by_mac`) and a
+CRITICAL health policy for a `HOSTED_CLUSTER` server with any linked NIC in `access` mode. That replaces ADR-0073's
+"no per-server refresh".
+
 **2026-11-26 — Blocked users (ADR-0072), the renamer's name skip list, and MCE = `-mce-`/`-seed-`.**
 Moved to `docs/notes/session-log.md`: the fleet rename sweep (ADR-0071, PRs #46/#47).
 

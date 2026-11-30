@@ -81,7 +81,7 @@ app.kubernetes.io/part-of: server-scan
 {{- /* "true" or nothing: whether any collector is on, so an empty values file renders no ConfigMap or Secret. */ -}}
 {{- define "collectors.anyEnabled" -}}
 {{- $c := .Values.collectors | default dict -}}
-{{- range $name := list "ucsCentral" "intersight" "oneview" "ome" "aci" "redfishStandalone" "kubevirt" "fake" -}}
+{{- range $name := list "ucsCentral" "intersight" "oneview" "ome" "redfishStandalone" "kubevirt" "fake" -}}
 {{- if (get $c $name | default dict).enabled }}true{{ end -}}
 {{- end -}}
 {{- end -}}

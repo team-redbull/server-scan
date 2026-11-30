@@ -108,7 +108,7 @@ async def test_run_without_cache_is_audited_and_refused_where_not_offered(
     refused = await client.post("/api/v1/jobs/server-scan-collector-intersight/run?no_cache=true")
     assert refused.status_code == 409
 
-    run = await client.post("/api/v1/jobs/server-scan-collector-aci/run?no_cache=true")
+    run = await client.post("/api/v1/jobs/server-scan-aci-map/run?no_cache=true")
 
     assert run.status_code == 201
     events = (await client.get("/api/v1/events?event_type=JOB_TRIGGERED&page_size=50")).json()

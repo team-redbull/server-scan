@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from pydantic import SecretStr
 from tools.collect_aci import ConfigError, build_config, parse_fixups
 
 from app.config.settings import Settings
@@ -15,8 +16,8 @@ _GOOD: dict[str, Any] = {
     "aci_bcs_url": "https://bcs.example.internal",
     "aci_bcs_accounts": "svc-a:pw-a",
     "aci_site_fabric_map": "TLV=Fabric-TLV, Bat=Fabric-BAT",
-    "ome_bmc_username": "root",
-    "ome_bmc_password": "calvin",
+    "aci_idrac_username": "root",
+    "aci_idrac_password": "calvin",
 }
 
 
@@ -31,8 +32,8 @@ def _settings(**overrides: Any) -> Settings:
         ("aci_bcs_url", "INVENTORY_ACI_BCS_URL"),
         ("aci_bcs_accounts", "INVENTORY_ACI_BCS_ACCOUNTS"),
         ("aci_site_fabric_map", "INVENTORY_ACI_SITE_FABRIC_MAP"),
-        ("ome_bmc_username", "INVENTORY_OME_BMC_USERNAME"),
-        ("ome_bmc_password", "INVENTORY_OME_BMC_PASSWORD"),
+        ("aci_idrac_username", "INVENTORY_ACI_IDRAC_USERNAME"),
+        ("aci_idrac_password", "INVENTORY_ACI_IDRAC_PASSWORD"),
     ],
 )
 def test_a_missing_setting_is_named(field: str, variable: str) -> None:
@@ -49,8 +50,8 @@ def test_every_missing_setting_is_named_at_once() -> None:
         "INVENTORY_ACI_BCS_URL",
         "INVENTORY_ACI_BCS_ACCOUNTS",
         "INVENTORY_ACI_SITE_FABRIC_MAP",
-        "INVENTORY_OME_BMC_USERNAME",
-        "INVENTORY_OME_BMC_PASSWORD",
+        "INVENTORY_ACI_IDRAC_USERNAME",
+        "INVENTORY_ACI_IDRAC_PASSWORD",
     ):
         assert variable in message
 
@@ -116,3 +117,11 @@ def test_a_minimal_config_takes_the_defaults() -> None:
 def test_a_bcs_url_that_is_not_https_is_a_config_error(url: str) -> None:
     with pytest.raises(ConfigError, match="https"):
         build_config(_settings(aci_bcs_url=url), dry_run=False)
+
+
+def test_the_openmanage_idrac_login_is_never_used() -> None:
+    settings = _settings(aci_idrac_username="", aci_idrac_password="")
+    settings.ome_bmc_username, settings.ome_bmc_password = "root", SecretStr("calvin")
+
+    with pytest.raises(ConfigError, match="INVENTORY_ACI_IDRAC_USERNAME"):
+        build_config(settings, dry_run=False)

@@ -1,6 +1,6 @@
 # ADR-0073: A weekly job maps every Dell NIC to its Cisco ACI leaf port
 
-**Status:** Accepted, implemented 2026-11-30 (off by default: `collectors.aci.enabled`).
+**Status:** Accepted, implemented 2026-11-30 (off by default: `aci.enabled` in the `server-scan` chart).
 
 ## Context
 
@@ -21,8 +21,8 @@ exercised against the real BCS by this repo**: the client is built from the brie
 
 ## Decision
 
-- **A job, not a collector:** `tools.collect_aci`, CronJob `<release>-collector-aci` in the `server-scan-collectors`
-  chart (`collectors.aci`, off by default), `17 1 * * 1` (Monday 01:17), `concurrencyPolicy: Forbid`,
+- **A job, not a collector:** `tools.collect_aci`, CronJob `<release>-aci-map` in the `server-scan` chart beside the
+  other maintenance jobs (`aci`, off by default; see the 2026-11-30 update below), `17 1 * * 1` (Monday 01:17), `concurrencyPolicy: Forbid`,
   `backoffLimit: 0` (a rerun would spend the rate limit again; next week is the retry),
   `activeDeadlineSeconds: 43200`, triggerable from the Jobs page with a warning (ADR-0055). It implements no
   `ServerInventoryProvider` and never goes through `IngestService`.
@@ -63,9 +63,9 @@ exercised against the real BCS by this repo**: the client is built from the brie
   - The Jobs page offers "Run without cache" for this job: both purge flags (ADR-0055). They run only after BCS
     accepted a login, so a wrong password never empties a cache.
   - `--purge-mac-cache` (after a known fabric change) and `--purge-interface-cache` drop either cache. Both are
-    skipped under `--dry-run`. By hand: `oc debug cronjob/<release>-collector-aci -- python3 -m tools.collect_aci
+    skipped under `--dry-run`. By hand: `oc debug cronjob/<release>-aci-map -- python3 -m tools.collect_aci
     --purge-mac-cache`, which then runs a full pass. That bare pod is invisible to `concurrencyPolicy` and the Jobs
-    page, so first check no `collector-aci` Job is active.
+    page, so first check no `aci-map` Job is active.
   Residual risk: a renumbered leaf whose old node number now belongs to another switch answers without an error and
   is believed until the MAC is verified, up to 90 days.
 - **Why the interface lifetime is 1 day, not 7:** the job is weekly, so a 7-day entry from last week's run is still
@@ -85,7 +85,7 @@ exercised against the real BCS by this repo**: the client is built from the brie
   never-seen lookups (done, total, ETA, budget left), `mac_reverify_planned`/`_progress`/`_stopped`,
   `mac_cache_changed` (old and new leaf and port), `mac_cache_purged`, `bcs_rate_limited`, `server_written` with the change summary, and
   `run_completed` with every count and `errors_by_kind`. An unmapped site, a failed iDRAC read and a failed write
-  are ERROR; other per-server problems WARNING. `collectors.aci.logLevel: DEBUG` adds one line per iDRAC read, MAC
+  are ERROR; other per-server problems WARNING. `aci.logLevel: DEBUG` adds one line per iDRAC read, MAC
   lookup and BCS request (status, bytes, ms), for this job only.
 - **Security:** the BCS accounts live in their own Secret, `<release>-aci-credentials`, mounted only by this
   CronJob (never in the shared credentials Secret, which the API pod mounts). The BCS URL must be `https`. TLS
@@ -103,13 +103,13 @@ exercised against the real BCS by this repo**: the client is built from the brie
 1. **The site-to-fabric map is the only source of a server's fabric.** The earlier scripts probed every fabric
    when a server's site was unknown and grouped servers by a `BCS_GROUP`; both are dropped. An unmapped site is a
    configuration gap to fix, logged as an error, never guessed at the cost of rate-limited lookups.
-2. **The iDRAC login is the OpenManage collector's** (`INVENTORY_OME_BMC_*`, Helm `collectors.ome.bmcUsername`/
-   `bmcPassword`, `bmcPort`, `bmcVerifyTls`), not a second account. The credentials Secret renders it whenever the
-   `ome` block exists, even with `ome.enabled: false`.
+2. **The iDRAC login is the job's own** (`INVENTORY_ACI_IDRAC_*`, Helm `aci.idracUsername`/`idracPassword`),
+   required, never the OpenManage collector's. It first shipped reusing that login; replaced the same day (see the
+   update below).
 3. **Every role sees the whole section**, viewer and personal tokens included (static bindings and LLDP/CDP too):
    it is network facts, not a credential, and the people who read it are not only admins.
 4. **bmhgen does not consume `aci`**: `AvailableServerItem` is unchanged.
-5. **No live or cache-only ACI refresh per server**: the Jobs page's "Run job" on `collector-aci` is enough.
+5. **No live or cache-only ACI refresh per server**: the Jobs page's "Run job" on `aci-map` is enough.
 
 ### Edge cases, with their source
 
@@ -170,7 +170,7 @@ From the operator's brief (the ~750-server run) unless marked otherwise; `app.do
   `--purge-mac-cache` is as slow as the first.
 - A port that errors every time (a `no node id in leaf name` leaf included) costs one lookup a week, like a miss.
 - **Every miss costs a lookup every week** until the server is excluded.
-- `INVENTORY_ACI_SITE_FABRIC_MAP` (`collectors.aci.siteFabricMap`) must be filled before enabling: an empty map is
+- `INVENTORY_ACI_SITE_FABRIC_MAP` (`aci.siteFabricMap`) must be filled before enabling: an empty map is
   a configuration error (exit 2), a partial one skips every Dell on an unlisted site.
 - **BCS is unverified live from this repo** (endpoints, bodies, the 401 marker and the rate limit are the operator's
   brief): the first real run is its field pass, as each collector's was.
@@ -185,3 +185,13 @@ From the operator's brief (the ~750-server run) unless marked otherwise; `app.do
 - **The default pacing is above the documented hourly cap** (20 s/15 s floor is 180-240 calls an hour against 50):
   kept because the operator's run tolerated it; a 429 cools the account for 70 s and rotates. If the first real run
   logs many `aci.bcs_rate_limited` lines, raise the floor toward 72 s.
+
+## Update 2026-11-30: the job moved to the server-scan chart
+
+It first shipped (7.3.0) as `collectors.aci` in `server-scan-collectors`. The operator rejected that: a collector is
+what collects servers, and this job only annotates servers already collected. It is now `aci` in `server-scan`, so it
+runs the API's own image tag (no hand bump), uses the platform's ConfigMap and db Secrets, and CI syncs its templates
+to the platform repo. The iDRAC login is now the job's own and required, `aci.idracUsername`/`idracPassword`
+(`INVENTORY_ACI_IDRAC_*`, with `_PORT` and `_VERIFY_TLS`): no fallback to the OpenManage login (operator, which
+replaces the earlier "reuse the OpenManage collector's credentials"). It sits with the BCS accounts in
+`<release>-aci-credentials`, mounted by this CronJob only. The Python module keeps its name.

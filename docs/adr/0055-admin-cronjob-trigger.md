@@ -99,5 +99,5 @@ appends exactly those arguments to the first container of the created Job; the C
 caller sends only the boolean, never arguments, so the endpoint cannot be used to run anything the chart did not
 write. A CronJob without the annotation answers 409, and the Jobs page offers the choice ("Normal run" or "Run
 without cache") only where `no_cache_available` is true. `JOB_TRIGGERED` records `no_cache: true`. Today only
-`collector-aci` declares it (ADR-0073). A platform copy of the chart must carry the annotation, or the choice does
+`aci-map` (server-scan chart) declares it (ADR-0073). A platform copy of the chart must carry the annotation, or the choice does
 not appear.

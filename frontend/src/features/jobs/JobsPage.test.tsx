@@ -120,7 +120,7 @@ describe("JobsPage", () => {
 
   it("offers a run without cache only where the job has one", async () => {
     const fetchMock = stubFetch([
-      cronjob("r-collector-aci", { no_cache_available: true }),
+      cronjob("r-aci-map", { no_cache_available: true }),
       cronjob("r-collector-oneview"),
     ]);
     renderPage();
@@ -132,9 +132,9 @@ describe("JobsPage", () => {
     expect(screen.queryByRole("radio")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
-    const aci = screen.getByRole("region", { name: "r-collector-aci" });
+    const aci = screen.getByRole("region", { name: "r-aci-map" });
     fireEvent.click(within(aci).getByRole("button", { name: "Run job" }));
-    const dialog = screen.getByRole("dialog", { name: "Run r-collector-aci" });
+    const dialog = screen.getByRole("dialog", { name: "Run r-aci-map" });
     expect(
       within(dialog).getByRole("radio", { name: /Normal run/ }),
     ).toBeChecked();
@@ -145,7 +145,7 @@ describe("JobsPage", () => {
 
     await vi.waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/jobs/r-collector-aci/run?no_cache=true",
+        "/api/v1/jobs/r-aci-map/run?no_cache=true",
         expect.objectContaining({ method: "POST" }),
       );
     });

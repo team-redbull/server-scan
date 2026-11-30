@@ -298,7 +298,8 @@ long form of each entry is in the 2026-09-13 archive.
   renamer service (free, unreserved, Dell `OPENMANAGE`/Cisco `UCS_CENTRAL`, name not matching `fleet_name` and
   not containing `renamer.job.skipNameContains`, default `-mce-,-seed-`) and
   records `RENAME_REQUESTED`, which is also its cooldown ledger; a chunk that failed as a whole is not recorded.
-- **`Server.aci` is written only by the weekly ACI job** (ADR-0073, `tools.collect_aci`, not a provider): revision CAS,
+- **`Server.aci` is written only by the weekly ACI job** (ADR-0073, `tools.collect_aci`, not a provider; CronJob `aci-map`
+  in the `server-scan` chart, never the collectors chart, which is only for what collects servers): revision CAS,
   skipped when unchanged; `IngestService` carries it forward and "Fetch now"/`/servers/available` never re-read it (the BCS
   lookup is rate-limited per account). A server's fabric comes only from `INVENTORY_ACI_SITE_FABRIC_MAP`; unmapped = skipped.
   The MAC cache is re-verified by age (90 d, spread) and on a port error; keep the interface cache's TTL below the week.
@@ -378,7 +379,7 @@ long form of each entry is in the 2026-09-13 archive.
   back to the profile's org DN. Known collision: a code that is a substring of
   `infra` makes every `-infra-` server ambiguous.
 - **"Run job" creates a real Job from a CronJob's `jobTemplate` through the Kubernetes API** (ADR-0055, plain `httpx` + ServiceAccount
-  token, `app/infrastructure/jobs`). Only CronJobs labelled `server-scan.io/triggerable: "true"` in the API pod's own namespace (the 2 prunes, the warranty sync, the rename sweep and the
+  token, `app/infrastructure/jobs`). Only CronJobs labelled `server-scan.io/triggerable: "true"` in the API pod's own namespace (the 2 prunes, the warranty sync, the rename sweep, `aci-map` and the
   hub `server-scan-collectors` release's collectors, never `nodes-status` or a KubeVirt cluster's), admin-only on every route including reads, 409 while any owned Job is active, `JOB_TRIGGERED` audited. `?no_cache=true` appends only the CronJob's `server-scan.io/no-cache-args` (ACI job only, ADR-0055). A new
   triggerable CronJob needs that label. `INVENTORY_JOBS_BACKEND` is `kubernetes|fake|off` (unset: fake in dev, off in production); Helm
   `jobTrigger.enabled` (on by default, absent = on) adds a ServiceAccount and a namespaced Role. A personal token is never ADMIN, so it gets 403.
@@ -485,19 +486,14 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-11-30 — ACI leaf-port map for Dell servers (ADR-0073).**
-Moved to `docs/notes/session-log.md`: blocked users (ADR-0072) and the renamer's name skip list (PR #48).
+**2026-11-30 — the ACI job moved to the `server-scan` chart (ADR-0073 update).**
+Moved to `docs/notes/session-log.md`: the ACI leaf-port map itself (PR #49, released as 7.3.0).
 
-**Branch `feat/aci-leaf-mapping`.** New weekly job `tools.collect_aci` (collectors chart `collectors.aci`, off by default,
-`INVENTORY_ACI_*`): iDRAC `DellSwitchConnections` (OME iDRAC login) -> BCS `/leaf_port_by_mac` (paced, multi-account) and
-`/interface_info` -> `Server.aci` (leaf, port, AEP, trunk/access, vPC policy, bindings, LLDP/CDP per NIC), Mongo caches
-`aci_mac_cache`/`aci_interface_cache`, `ACI_CHANGED` events, a Dell Connectivity tab grouped by leaf, seeded fake data.
+CronJob `<release>-aci-map`, values `aci.*` (was `collectors.aci` in `server-scan-collectors`): the collectors chart is
+only for what collects servers (operator). It has its own required iDRAC login, `aci.idracUsername`/`idracPassword`
+(`INVENTORY_ACI_IDRAC_*`), with no OpenManage fallback (operator). Pushed straight to `main` at the operator's request.
 
-**Open:** BCS (bodies, token-expiry marker, rate limit) is unverified live by this repo: the first real run is its field
-pass (watch `aci.bcs_rate_limited`; the default pacing is above the documented 50/h). A cold first run takes hours.
-`collectors.aci.siteFabricMap` must be filled before enabling (empty = exit 2). Operator decided 2026-11-30: every role
-sees `aci`, bmhgen does not consume it (ADR-0073). Added the same day: MAC-cache invalidation (`--purge-mac-cache`,
-`macCacheDays`), a 1-day interface cache, aligned leaf cards, and the Jobs page's "Run without cache" (ADR-0055). **Next, agreed with the operator, a second PR:** a live
-Dell recheck on refresh and `/servers/available` (iDRAC plus `/interface_info` only, never `/leaf_port_by_mac`) and a
-CRITICAL health policy for a `HOSTED_CLUSTER` server with any linked NIC in `access` mode. That replaces ADR-0073's
-"no per-server refresh".
+**Open:** BCS is unverified live (the first real run is its field pass; watch `aci.bcs_rate_limited`).
+`aci.siteFabricMap` must be filled before enabling. **Next, agreed with the operator:** a live Dell recheck on refresh
+and `/servers/available` (iDRAC plus `/interface_info` only, never `/leaf_port_by_mac`) and a CRITICAL health policy
+for a `HOSTED_CLUSTER` server with any linked NIC in `access` mode (supersedes ADR-0073's "no per-server refresh").
