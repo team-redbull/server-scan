@@ -160,6 +160,18 @@ the seed day, then runs the sync: about 15% expired, 12% expiring within 90 days
 4% with no document and 3% with an older duplicate (the later date wins). Seeded documents carry
 `_server_scan_seed: true`; a re-seed deletes only those. Unset, no warranty is seeded and the filter is empty.
 
+## ACI leaf ports (ADR-0073)
+
+The ACI job never runs in dev (no iDRAC, no BCS), so `tools.seed_inventory` stands in for it in the same
+post-ingest pass as the OpenShift membership (`app.infrastructure.providers.fake.aci.aci_for`, deterministic per
+server id). Only Dell servers with a site get an `aci` (a Dell with no site stays null, as the job skips it): of those, about 5%
+never scanned (null) and 2% scanned with no NIC up
+(`nics: []`); the rest list every `NIC.*` interface whose link is not DOWN, spread over a vPC leaf pair
+(`Leaf-<node>-F1-P<pod>-R<rack>-U<unit>`, pod 2 for ~20%) on fabric `Fabric-<SITE>`. Per NIC:
+~92% `ok`, 4% `link_down`, 2% `unresolved`, 2% `interface_error`; ~10% breakout ports (`1/5/4`), ~15% an
+`..._Access` AEP (mode `access`), and the fabric's verbatim sentences (`no static ports for this interface`,
+`no lldp is detected on the other side`). `observed_at` is the server's `updated_at`. No `ACI_CHANGED` event is seeded.
+
 ## RAID (ADR-0048)
 
 Each collector draws its servers' RAID verdict from its own RNG (`raid/<seed>/<index>`), so the rest of the

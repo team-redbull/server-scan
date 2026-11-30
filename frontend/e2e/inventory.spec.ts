@@ -105,10 +105,16 @@ test.describe("Inventory", () => {
     // Connectivity is the tab most worth a content assertion (slice 1's
     // "renders a variable number of fabric groups, not a hardcoded two"
     // requirement) — either real fabric groups or the explicit empty state,
-    // never a blank pane.
+    // never a blank pane. A Dell server shows ACI leaf ports instead.
     const fabricGroups = page.getByTestId("fabric-group");
     const emptyState = page.getByText("No connectivity data.");
-    await expect(fabricGroups.first().or(emptyState)).toBeVisible();
+    const aciView = page
+      .getByTestId("leaf-group")
+      .first()
+      .or(page.getByText(/^(Not scanned yet|Scanned: no NIC)/));
+    await expect(
+      fabricGroups.first().or(emptyState).or(aciView).first(),
+    ).toBeVisible();
   });
 
   test("remembers the active filter when returning from a server's detail page", async ({

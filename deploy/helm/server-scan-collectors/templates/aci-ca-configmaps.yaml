@@ -1,0 +1,29 @@
+{{- /* CAs pasted into values for the aci CronJob: bcsCaPem at /etc/aci-bcs-ca/ca.pem, idracCaPem at /etc/aci-idrac-ca/ca.pem. */ -}}
+{{- $aci := (.Values.collectors | default dict).aci | default dict }}
+{{- if and $aci.enabled $aci.bcsCaPem }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "collectors.fullname" . }}-aci-bcs-ca
+  labels:
+    app.kubernetes.io/name: {{ include "collectors.fullname" . }}-aci-bcs-ca
+    app.kubernetes.io/component: collector
+    app.kubernetes.io/part-of: server-scan
+data:
+  ca.pem: |
+{{ $aci.bcsCaPem | trim | indent 4 }}
+{{- end }}
+{{- if and $aci.enabled $aci.idracCaPem }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "collectors.fullname" . }}-aci-idrac-ca
+  labels:
+    app.kubernetes.io/name: {{ include "collectors.fullname" . }}-aci-idrac-ca
+    app.kubernetes.io/component: collector
+    app.kubernetes.io/part-of: server-scan
+data:
+  ca.pem: |
+{{ $aci.idracCaPem | trim | indent 4 }}
+{{- end }}

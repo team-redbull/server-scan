@@ -1058,8 +1058,8 @@ Smaller ingest facts, moved here from `ingest.py`'s comments 2026-09-13:
   existing document by `(source_provider, BMC host)` and updates it in
   place (ADR-0037 decision 5); a never-answered host gets one document,
   given its serial when it first succeeds.
-- **The carry-forward set is explicit**: `maintenance` and `openshift`
-  are carried verbatim (this module never writes either);
+- **The carry-forward set is explicit**: `maintenance`, `reservation`, `openshift`
+  and `aci` (ADR-0073) are carried verbatim (this module never writes any of them);
   `classification` and `health` are carried and then overwritten only
   when the matching engine service was supplied; a first-seen server
   takes each model's zero value. **Tracked debt (`# ponytail:` in
@@ -2041,6 +2041,25 @@ with `dry_run` = report-only, and records one `RENAME_REQUESTED` per answered se
 request failed as a whole, or a server the answer left out, is not recorded, so it is retried next run. Each chunk is
 re-read just before it is sent (a server reserved, claimed or paused since selection is dropped) and recorded as soon
 as it returns; no new chunk starts after `runBudgetSeconds`. The job never builds a name.
+
+## ACI leaf-port map (ADR-0073)
+
+`tools.collect_aci` (collectors-chart CronJob `collector-aci`, weekly, off by default) is a job, not a collector: no
+provider, no `IngestService`. `AciMappingService` (`app.application.services.aci_mapping`) takes every Dell
+(`MongoServerRepository.aci_targets`) minus `INVENTORY_ACI_EXCLUDE_SERVERS`, maps its site to a fabric through
+`INVENTORY_ACI_SITE_FABRIC_MAP` only (unmapped = logged, skipped), reads each iDRAC's `DellSwitchConnections` with the
+OpenManage iDRAC login (`app.infrastructure.aci.idrac_switch`, `INVENTORY_ACI_IDRAC_CONCURRENCY` at once), repairs
+known MAC corruptions (`app.domain.services.aci.mac_candidates`), resolves each switch-port MAC through the MAC cache
+and then BCS `/leaf_port_by_mac` (`app.infrastructure.aci.bcs_client`: one JWT and pacing state per account, a 429
+rotates to the next one, within `INVENTORY_ACI_LOOKUP_BUDGET_SECONDS`), and reads each resolved port's AEP, policy,
+bindings and neighbours from `/interface_info` (cached `INVENTORY_ACI_INTERFACE_CACHE_DAYS`). Caches are
+`aci_mac_cache` and `aci_interface_cache` (`app.infrastructure.mongodb.aci_cache_repository`), successes only.
+Each server's new `aci` is built by `build_nic`, which keeps last-known data for a skipped lookup or a failed port
+read, then written by `set_aci` with a revision CAS only when its content (all but `observed_at`) changed, with one
+`ACI_CHANGED` event. A server whose iDRAC read failed keeps its stored `aci`. Ingest, "Fetch now" and
+`/servers/available` carry the field forward and never re-read it: the BCS rate limit is the weekly job's. The
+Connectivity tab of a Dell server renders it grouped by leaf (`AciConnectivity.tsx`). Edge cases and their source
+are in the ADR.
 
 ## Confs: server configurations (ADR-0061)
 

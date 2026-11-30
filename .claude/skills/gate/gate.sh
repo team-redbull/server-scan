@@ -74,10 +74,18 @@ if [ "$want_helm" = 1 ]; then
       --set collectors.redfishStandalone.enabled=true \
       --set collectors.redfishStandalone.credentialsFile=files/redfish/credentials.toml \
       --set collectors.ucsCentral.enabled=true --set collectors.intersight.enabled=true \
-      --set collectors.ome.enabled=true --set collectors.oneview.enabled=true \
+      --set collectors.ome.enabled=true --set collectors.aci.enabled=true \
+      --set collectors.aci.bcsUrl=https://bcs.example --set collectors.aci.bcsAccounts=ci:ci \
+      --set collectors.ome.bmcUsername=ci --set collectors.ome.bmcPassword=ci \
+      --set collectors.oneview.enabled=true \
       --set collectors.kubevirt.enabled=true --set collectors.kubevirt.clusterName=ci-cluster \
       --set collectors.kubevirt.caBundleConfigMap=kv-ca \
       --set collectors.fake.enabled=true > /dev/null'
+  step "helm template server-scan-collectors (aci, ome disabled)" \
+    sh -c 'helm template ci-lint deploy/helm/server-scan-collectors \
+      --set collectors.aci.enabled=true --set collectors.aci.bcsUrl=https://bcs.example \
+      --set collectors.aci.bcsAccounts=ci:ci \
+      --set collectors.ome.bmcUsername=ci --set collectors.ome.bmcPassword=ci > /dev/null'
   step "helm template server-scan-collectors (hub)" \
     sh -c 'helm template ci-lint deploy/helm/server-scan-collectors \
       --set config.existingConfigMap=server-scan-api-config \

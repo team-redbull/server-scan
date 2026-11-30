@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { ConnectivityTab } from "@/features/servers/ConnectivityTab";
-import type { ConnectivityAttachment, ConnectivityDetail } from "@/types/server";
+import type { ConnectivityAttachment, ConnectivityDetail, ServerAci } from "@/types/server";
 
 function makeAttachment(overrides: Partial<ConnectivityAttachment> = {}): ConnectivityAttachment {
   return {
@@ -126,5 +126,42 @@ describe("ConnectivityTab", () => {
     );
     expect(screen.getByText("No physical fabric connections reported.")).toBeInTheDocument();
     expect(screen.queryAllByTestId("fabric-group")).toHaveLength(0);
+  });
+
+  it("renders the ACI leaf ports for a Dell server instead of fabric cards", () => {
+    const aci: ServerAci = {
+      observed_at: "2026-11-20T06:00:00Z",
+      fabric: "Fabric-A",
+      nics: [
+        {
+          nic_fqdd: "NIC.Integrated.1-1-1",
+          switch_port_mac: null,
+          switch_port_label: null,
+          leaf: "Leaf-101",
+          leaf_dn: null,
+          port: "eth1/17",
+          speed: null,
+          gbic: null,
+          aep: null,
+          mode: null,
+          vpc_policy: null,
+          static_bindings: [],
+          lldp: null,
+          cdp: null,
+          stale: false,
+          status: "ok",
+          error: null,
+        },
+      ],
+    };
+    const detail = makeDetail([makeAttachment({ fabric: "A" })]);
+    const { unmount } = render(<ConnectivityTab connectivity={detail} vendor="dell" aci={aci} />);
+    expect(screen.getAllByTestId("leaf-group")).toHaveLength(1);
+    expect(screen.queryAllByTestId("fabric-group")).toHaveLength(0);
+    unmount();
+
+    render(<ConnectivityTab connectivity={detail} vendor="cisco" aci={aci} />);
+    expect(screen.getAllByTestId("fabric-group")).toHaveLength(1);
+    expect(screen.queryAllByTestId("leaf-group")).toHaveLength(0);
   });
 });

@@ -298,6 +298,9 @@ long form of each entry is in the 2026-09-13 archive.
   renamer service (free, unreserved, Dell `OPENMANAGE`/Cisco `UCS_CENTRAL`, name not matching `fleet_name` and
   not containing `renamer.job.skipNameContains`, default `-mce-,-seed-`) and
   records `RENAME_REQUESTED`, which is also its cooldown ledger; a chunk that failed as a whole is not recorded.
+- **`Server.aci` is written only by the weekly ACI job** (ADR-0073, `tools.collect_aci`, not a provider): revision CAS,
+  skipped when unchanged; `IngestService` carries it forward and "Fetch now"/`/servers/available` never re-read it (the BCS
+  lookup is rate-limited per account). A server's fabric comes only from `INVENTORY_ACI_SITE_FABRIC_MAP`; unmapped = skipped.
 - **`GET /servers/{id}` is cached per that server's revision, so it never embeds another document.** A VM's host
   (ADR-0059) is resolved by the uncached `GET /servers/{id}/vm-host`; the detail carries only `vm_host`'s names.
 - **Every call on the login path has a timeout, and a 503 says why** (ADR-0042). ldap3's sync
@@ -431,7 +434,7 @@ long form of each entry is in the 2026-09-13 archive.
   0026; list-cache invalidation 0028; fleet gauges 0029; self-deploying
   releases 0031; AD login and roles 0034; login throttle 0039; bounded login path 0042; auditor
   role and audit-trail access 0043; ingest write discipline 0044; audit retention 0045; RAID detection 0048;
-  CI parallel tests and image prebuild 0049; admin CronJob trigger 0055; site from BMC IP 0056, BMC-first site and the `name` health category 0057; iDRAC reset on all-UNKNOWN disks/NICs 0050; rename event and byte units 0051; KubeVirt VM collector 0058; a VM's host (`Server.vm_host`, `GET /servers/{id}/vm-host`) and CPU modes stored as no model 0059; collectors chart 0060; confs (read-only `confs` collection) 0061.
+  CI parallel tests and image prebuild 0049; admin CronJob trigger 0055; site from BMC IP 0056, BMC-first site and the `name` health category 0057; iDRAC reset on all-UNKNOWN disks/NICs 0050; rename event and byte units 0051; KubeVirt VM collector 0058; a VM's host (`Server.vm_host`, `GET /servers/{id}/vm-host`) and CPU modes stored as no model 0059; collectors chart 0060; confs (read-only `confs` collection) 0061; Dell NIC to ACI leaf port 0073.
 
 ## Verifying your work
 
@@ -481,14 +484,15 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-11-26 — Blocked users (ADR-0072), the renamer's name skip list, and MCE = `-mce-`/`-seed-`.**
-Moved to `docs/notes/session-log.md`: the fleet rename sweep (ADR-0071, PRs #46/#47).
+**2026-11-30 — ACI leaf-port map for Dell servers (ADR-0073).**
+Moved to `docs/notes/session-log.md`: blocked users (ADR-0072) and the renamer's name skip list (PR #48).
 
-**PR #48, branch `feat/blocked-users-and-rename-skip`.** `INVENTORY_BLOCKED_USERS` (Helm `auth.blockedUsers`) refuses a
-listed user after the bind, and their session and personal token per request; `DOMAIN\user`/`user@domain` entries are
-reduced to `user`. `renamer.job.skipNameContains` (default `-mce-,-seed-`) keeps a server away from the renamer, at
-selection and again before each chunk. The system MCE rule is `-(mce|seed)-` at order 1, ahead of `^ocp-` (2); bootstrap
-re-syncs existing databases. Reviewed by Codex, security, Python, docs-drift, stored-shape, Helm and `/code-review`.
+**Branch `feat/aci-leaf-mapping`.** New weekly job `tools.collect_aci` (collectors chart `collectors.aci`, off by default,
+`INVENTORY_ACI_*`): iDRAC `DellSwitchConnections` (OME iDRAC login) -> BCS `/leaf_port_by_mac` (paced, multi-account) and
+`/interface_info` -> `Server.aci` (leaf, port, AEP, trunk/access, vPC policy, bindings, LLDP/CDP per NIC), Mongo caches
+`aci_mac_cache`/`aci_interface_cache`, `ACI_CHANGED` events, a Dell Connectivity tab grouped by leaf, seeded fake data.
 
-**Open:** a name with `mce` but no dash on each side (`mce-hub-01`) is now UPI and no longer skipped by the renamer; list
-current MCE servers lacking `-mce-`/`-seed-` before deploying. The fake fleet has no `-seed-` name.
+**Open:** BCS (bodies, token-expiry marker, rate limit) is unverified live by this repo: the first real run is its field
+pass (watch `aci.bcs_rate_limited`; the default pacing is above the documented 50/h). A cold first run takes hours.
+`collectors.aci.siteFabricMap` must be filled before enabling (empty = exit 2). Operator decided 2026-11-30: every role
+sees `aci`, bmhgen does not consume it, "Run job" is the only refresh (ADR-0073).

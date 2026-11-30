@@ -18,6 +18,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.domain.enums import UnreachableReason, Vendor
+from app.domain.models.aci import ServerAci
 from app.domain.models.classification import Classification
 from app.domain.models.connectivity import Connectivity
 from app.domain.models.hardware import Hardware
@@ -104,6 +105,7 @@ class Server(BaseModel):
     openshift: OpenShiftLifecycle = Field(default_factory=OpenShiftLifecycle)
     vm_host: VmHost | None = None  # set for a VM only (ADR-0059)
     warranty: Warranty | None = None  # None: never looked up (ADR-0070)
+    aci: ServerAci | None = None  # Dell only; None: never scanned by the ACI job
 
     # A plain `str`, not an enum, so a document outlives a site rename (ADR-0018).
     site_id: str | None = None

@@ -29,6 +29,7 @@ export const WRITTEN_EVENT_TYPES = [
   "JOB_TRIGGERED",
   "SERVER_REFRESHED",
   "RENAME_REQUESTED",
+  "ACI_CHANGED",
 ] as const;
 
 function str(value: unknown): string | null {
@@ -54,6 +55,30 @@ const RESET_TRIGGER: Record<string, string> = {
   nics: "every NIC",
   both: "every disk and every NIC",
 };
+
+/** The strings in `value` when it is an array, else []. */
+function strings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string" && v !== "")
+    : [];
+}
+
+/** The sentence for an ACI_CHANGED event: the first leaf mapping, or which NICs and leaves moved. */
+function aciChanged(d: Record<string, unknown>): string {
+  const after = strings(d.leaves_after);
+  const fabric = paren(d.fabric);
+  if (d.first_scan === true) {
+    const on = after.length ? ` on ${after.join(", ")}` : "";
+    return `ACI leaf ports first mapped: ${count(d.nics_after)} NICs${on}${fabric}`;
+  }
+  const nics = strings(d.changed_nics);
+  const before = strings(d.leaves_before);
+  const leavesMoved = before.join(",") !== after.join(",");
+  const leaves = leavesMoved
+    ? ` (leaves ${before.join(", ") || "none"} → ${after.join(", ") || "none"})`
+    : "";
+  return `ACI leaf ports changed${nics.length ? `: ${nics.join(", ")}` : ""}${leaves}`;
+}
 
 /** The sentence for a RENAME_REQUESTED event: what the renamer answered for this server. */
 function renameRequested(d: Record<string, unknown>): string {
@@ -217,6 +242,8 @@ export function describeEvent(event: AuditEventResponse): string {
       return idracReset(d);
     case "RENAME_REQUESTED":
       return renameRequested(d);
+    case "ACI_CHANGED":
+      return aciChanged(d);
     case "OPENSHIFT_STATE_CHANGED":
       return `${change("OpenShift state", d)}${paren(d.cluster_name)}`;
     case "MAINTENANCE_ENABLED":

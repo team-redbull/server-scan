@@ -15,8 +15,8 @@ Field ownership: every field this module writes directly is
 ingestion-owned (identity, hardware, network, connectivity, name/model,
 `source_provider`, `last_seen_at`). It never touches `tags` beyond what
 the provider reports, and never touches
-`maintenance`/`openshift`/`reservation` at all (those belong to their own
-engines) — those three are always carried forward verbatim from the
+`maintenance`/`openshift`/`reservation`/`aci` at all (those belong to their own
+engines) — those four are always carried forward verbatim from the
 existing document on update, never reset to zero. `reservation` is the one
 where forgetting that is not a lost setting but a correctness bug: it is an
 install lock, so wiping it mid-install hands the same machine to a second
@@ -1504,6 +1504,7 @@ class IngestService:
             # hands a machine that is mid-install to a second cluster.
             reservation=existing.reservation if existing is not None else Reservation(),
             openshift=existing.openshift if existing is not None else OpenShiftLifecycle(),
+            aci=existing.aci if existing is not None else None,
             vm_host=vm_host,
         )
 

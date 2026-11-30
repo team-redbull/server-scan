@@ -71,6 +71,8 @@ HEALTH_POLICIES_COLLECTION = "health_policies"
 AUDIT_EVENTS_COLLECTION = "audit_events"
 API_TOKENS_COLLECTION = "api_tokens"
 CONFS_COLLECTION = "confs"
+ACI_MAC_CACHE_COLLECTION = "aci_mac_cache"
+ACI_INTERFACE_CACHE_COLLECTION = "aci_interface_cache"
 
 SERVER_INDEXES: list[IndexModel] = [
     IndexModel(

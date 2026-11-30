@@ -16,9 +16,11 @@ _ATTEMPT = timedelta(minutes=20)
 _OPENMANAGE_WARNING = (
     "This run can restart an iDRAC (ADR-0050) when a Dell has every disk or NIC UNKNOWN."
 )
+_ACI_WARNING = "A cold run uses the BCS rate limit for hours; the weekly run retries anyway."
 _PRUNE_WARNING = "This run can permanently delete data (stale servers or audit events)."
 _RELEASE = "server-scan"
 _CRONJOBS: tuple[tuple[str, str, str | None], ...] = (
+    (f"{_RELEASE}-collector-aci", "17 1 * * 1", _ACI_WARNING),
     (f"{_RELEASE}-collector-fake", "*/30 * * * *", None),
     (f"{_RELEASE}-collector-intersight", "15 6 * * *", None),
     (f"{_RELEASE}-collector-kubevirt", "0 */3 * * *", None),
@@ -33,7 +35,11 @@ _CRONJOBS: tuple[tuple[str, str, str | None], ...] = (
 
 # Not deployed, as a collector with `enabled: false` in values.yaml is not.
 _DISABLED = frozenset(
-    {f"{_RELEASE}-collector-redfish-standalone", f"{_RELEASE}-collector-kubevirt"}
+    {
+        f"{_RELEASE}-collector-redfish-standalone",
+        f"{_RELEASE}-collector-kubevirt",
+        f"{_RELEASE}-collector-aci",
+    }
 )
 
 
@@ -56,7 +62,7 @@ class _FakeJob:
 
 @dataclass
 class FakeJobRunner:
-    """Eight believable CronJobs, a short history each, and a trigger that runs for 20 seconds."""
+    """Ten believable CronJobs, a short history each, and a trigger that runs for 20 seconds."""
 
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     _jobs: dict[str, list[_FakeJob]] = field(default_factory=dict)
