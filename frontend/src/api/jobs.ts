@@ -33,6 +33,8 @@ export interface CronJob {
   active: boolean;
   enabled: boolean;
   deployed: boolean;
+  /** The job can first drop its caches (the ACI map). */
+  no_cache_available: boolean;
   jobs: JobRun[];
 }
 
@@ -53,10 +55,12 @@ export function getJobs(): Promise<JobsOverview> {
   return apiFetch<JobsOverview>("/api/v1/jobs");
 }
 
-export function runJob(cronjob: string): Promise<JobRun> {
-  return apiFetch<JobRun>(`/api/v1/jobs/${encodeURIComponent(cronjob)}/run`, {
-    method: "POST",
-  });
+export function runJob(cronjob: string, noCache = false): Promise<JobRun> {
+  const query = noCache ? "?no_cache=true" : "";
+  return apiFetch<JobRun>(
+    `/api/v1/jobs/${encodeURIComponent(cronjob)}/run${query}`,
+    { method: "POST" },
+  );
 }
 
 export function getPodLogs(

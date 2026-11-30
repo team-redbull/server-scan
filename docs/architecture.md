@@ -2103,7 +2103,8 @@ two adapters in `app/infrastructure/jobs/`: `KubernetesJobRunner` (plain `httpx`
 lifespan; `off` makes `GET /jobs` answer `enabled: false` and the others 404. A CronJob is triggerable only with
 the label `server-scan.io/triggerable: "true"` and only in the API pod's namespace (the prunes, the warranty sync, the rename sweep, and the collectors
 of a `server-scan-collectors` release in that namespace, ADR-0060); a running Job gives 409.
-`JobTriggerService` records `JOB_TRIGGERED`. The SPA's `/jobs` page (`features/jobs/`, hidden from non-admins by
+`JobTriggerService` records `JOB_TRIGGERED`. `?no_cache=true`
+appends the CronJob's `server-scan.io/no-cache-args` annotation to the Job (only `collector-aci` has one; 409 elsewhere). The SPA's `/jobs` page (`features/jobs/`, hidden from non-admins by
 `useIsAdmin()`, which is not the control) lists CronJobs, their Jobs and pods, a confirm dialog and a log pane
 that refreshes every 3 s while the Job is active. A collector's Job is retried under `backoffLimit` by a second pod of
 the *same* Job, so the Job's own start and end span every attempt: each pod button shows its attempt's own start, end and

@@ -32,23 +32,29 @@ class JobTriggerService:
         """
         return await self._runner.list_cronjobs()
 
-    async def run(self, actor: Actor, cronjob: str) -> JobInfo:
+    async def run(self, actor: Actor, cronjob: str, *, no_cache: bool = False) -> JobInfo:
         """
         Create the Job, then write a `JOB_TRIGGERED` event.
 
         Args:
             actor (Actor): The admin who clicked.
             cronjob (str): The CronJob name.
+            no_cache (bool): Drop the job's caches before it runs.
 
         Returns:
             JobInfo: The new Job.
         """
-        job = await self._runner.run(cronjob, triggered_by=actor.id)
+        job = await self._runner.run(cronjob, triggered_by=actor.id, no_cache=no_cache)
         # After the create so the event names the Job (the Job carries the actor too).
         await self._audit.record(
             EventType.JOB_TRIGGERED,
             actor=actor,
-            data={"cronjob": cronjob, "job": job.name, "namespace": self._runner.namespace},
+            data={
+                "cronjob": cronjob,
+                "job": job.name,
+                "namespace": self._runner.namespace,
+                **({"no_cache": True} if no_cache else {}),
+            },
         )
         return job
 

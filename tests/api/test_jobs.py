@@ -62,7 +62,7 @@ async def test_list_shows_the_cronjobs(client: AsyncClient) -> None:
     assert body["enabled"] is True
     assert body["backend"] == "fake"
     assert len(body["cronjobs"]) == 10
-    assert sorted(c["enabled"] for c in body["cronjobs"]).count(False) == 3
+    assert sorted(c["enabled"] for c in body["cronjobs"]).count(False) == 2
 
 
 async def test_run_creates_a_job_audits_it_and_a_second_run_is_409(client: AsyncClient) -> None:
@@ -100,3 +100,17 @@ async def test_logs_are_served_only_for_a_pod_of_the_cronjobs_job(client: AsyncC
     assert len(ok.json()["text"].strip().splitlines()) <= 3
     wrong = await client.get(f"/api/v1/jobs/{ONEVIEW}/runs/{job['name']}/pods/{pod}/logs")
     assert wrong.status_code == 404
+
+
+async def test_run_without_cache_is_audited_and_refused_where_not_offered(
+    client: AsyncClient,
+) -> None:
+    refused = await client.post("/api/v1/jobs/server-scan-collector-intersight/run?no_cache=true")
+    assert refused.status_code == 409
+
+    run = await client.post("/api/v1/jobs/server-scan-collector-aci/run?no_cache=true")
+
+    assert run.status_code == 201
+    events = (await client.get("/api/v1/events?event_type=JOB_TRIGGERED&page_size=50")).json()
+    (mine,) = [e for e in events["items"] if e["data"]["job"] == run.json()["name"]]
+    assert mine["data"]["no_cache"] is True

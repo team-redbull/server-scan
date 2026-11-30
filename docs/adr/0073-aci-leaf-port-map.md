@@ -60,6 +60,8 @@ exercised against the real BCS by this repo**: the client is built from the brie
     the same budget. Each key expires at its own point in the last quarter of that age, so entries resolved
     together do not all hit the rate limit in one run. A skipped lookup keeps the cached answer; a miss deletes it;
   - a cached MAC whose port answers `/interface_info` with an error is looked up again in the same run;
+  - The Jobs page offers "Run without cache" for this job: both purge flags (ADR-0055). They run only after BCS
+    accepted a login, so a wrong password never empties a cache.
   - `--purge-mac-cache` (after a known fabric change) and `--purge-interface-cache` drop either cache. Both are
     skipped under `--dry-run`. By hand: `oc debug cronjob/<release>-collector-aci -- python3 -m tools.collect_aci
     --purge-mac-cache`, which then runs a full pass. That bare pod is invisible to `concurrencyPolicy` and the Jobs

@@ -186,3 +186,37 @@ async def test_list_groups_jobs_and_pods_under_their_cronjob(tmp_path: Path) -> 
 
     assert cj.active is True
     assert [p.name for p in cj.jobs[0].pods] == ["p1"]
+
+
+class _AciApi(_Api):
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(f"/cronjobs/{CJ}"):
+            obj = _cronjob()
+            obj["metadata"]["annotations"] = {
+                "server-scan.io/no-cache-args": "--purge-mac-cache --purge-interface-cache"
+            }
+            spec = obj["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+            spec["containers"][0]["command"] = ["python3", "-m", "tools.collect_aci"]
+            return httpx.Response(200, json=obj)
+        return super().__call__(request)
+
+
+@pytest.mark.parametrize("no_cache", [True, False])
+async def test_no_cache_appends_only_the_cronjobs_declared_arguments(
+    tmp_path: Path, no_cache: bool
+) -> None:
+    api = _AciApi([], [])
+    await _runner(tmp_path, api).run(CJ, triggered_by="dana", no_cache=no_cache)
+
+    assert api.created is not None
+    command = api.created["spec"]["template"]["spec"]["containers"][0]["command"]
+    extra = ["--purge-mac-cache", "--purge-interface-cache"] if no_cache else []
+    assert command == ["python3", "-m", "tools.collect_aci", *extra]
+
+
+async def test_no_cache_is_refused_where_the_cronjob_declares_none(tmp_path: Path) -> None:
+    api = _Api([], [])
+
+    with pytest.raises(ConflictError):
+        await _runner(tmp_path, api).run(CJ, triggered_by="dana", no_cache=True)
+    assert api.created is None

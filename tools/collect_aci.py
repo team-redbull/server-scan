@@ -245,6 +245,7 @@ async def _run(args: argparse.Namespace) -> int:
     await mongo.connect()
     try:
         cache = MongoAciCacheRepository(mongo)
+        await bcs.login()
         if args.purge_interface_cache and args.dry_run:
             logger.warning("aci.interface_cache_purge_skipped", reason="--dry-run writes nothing")
         elif args.purge_interface_cache:
@@ -253,7 +254,6 @@ async def _run(args: argparse.Namespace) -> int:
             logger.warning("aci.mac_cache_purge_skipped", reason="--dry-run writes nothing")
         elif args.purge_mac_cache:
             logger.info("aci.mac_cache_purged", deleted=await cache.purge_macs())
-        await bcs.login()
         service = AciMappingService(
             repo=MongoServerRepository(mongo, cursor_secret=settings.cursor_secret),
             cache=cache,

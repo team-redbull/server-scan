@@ -205,7 +205,9 @@ export function describeEvent(event: AuditEventResponse): string {
         : "Deleted by hand";
     case "CLUSTER_NOT_REPORTING":
       return `${str(d.kind) === "agents" ? "MCE" : "Cluster"} ${str(d.name) ?? "?"} stopped reporting: no run for ${
-        typeof d.silent_seconds === "number" ? Math.floor(d.silent_seconds / 86400) : "?"
+        typeof d.silent_seconds === "number"
+          ? Math.floor(d.silent_seconds / 86400)
+          : "?"
       } days, ${count(d.held)} servers still held`;
     case "CLUSTER_DECOMMISSIONED":
       return `Decommissioned ${str(d.kind) ?? "?"} job ${str(d.name) ?? "?"}: ${count(d.freed)} servers freed`;
@@ -222,7 +224,9 @@ export function describeEvent(event: AuditEventResponse): string {
         ? `Personal API token of ${str(d.user) ?? "?"} revoked by an admin`
         : "Revoked their personal API token";
     case "JOB_TRIGGERED":
-      return `Ran CronJob ${str(d.cronjob) ?? "?"} by hand as Job ${str(d.job) ?? "?"}`;
+      return `Ran CronJob ${str(d.cronjob) ?? "?"} by hand as Job ${str(d.job) ?? "?"}${
+        d.no_cache === true ? " without cache" : ""
+      }`;
     case "SERVER_REFRESHED":
       return `Fetched from ${str(d.manager_type) ?? "its manager"} on demand (${
         d.changed === true ? "data changed" : "no change"

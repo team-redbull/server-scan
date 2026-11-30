@@ -898,7 +898,8 @@ API and writes an `aci` section onto the server. Each server whose `aci` changed
   `macCacheDays` (90) are the other knobs.
   `resources` is merged over the defaults, so overriding one key keeps the memory limit.
 - **Cache.** A moved cable is picked up by itself (a new switch-port MAC). After leaves are renamed, renumbered or
-  moved, run `oc debug cronjob/<release>-collector-aci -- python3 -m tools.collect_aci --purge-mac-cache`;
+  moved, use the Jobs page: "Run job" on `collector-aci`, then "Run without cache" (both caches are cleared). From a
+  shell instead: `oc debug cronjob/<release>-collector-aci -- python3 -m tools.collect_aci --purge-mac-cache`;
   `--purge-interface-cache` drops the port answers. Without that, an entry is verified again after `macCacheDays`, or
   at once when its port answers with an error; link-down NICs are not verified (ADR-0073). `oc debug` runs outside
   `concurrencyPolicy`: check that no `collector-aci` Job is active first.

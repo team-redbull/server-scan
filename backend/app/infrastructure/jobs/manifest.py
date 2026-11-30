@@ -8,6 +8,7 @@ import string
 from typing import Any
 
 from app.domain.ports.job_runner import (
+    NO_CACHE_ARGS_ANNOTATION,
     TRIGGER_WARNING_ANNOTATION,
     TRIGGERED_BY_ANNOTATION,
     CronJobInfo,
@@ -37,7 +38,23 @@ def manual_job_name(cronjob: str) -> str:
     return f"{cronjob[:room].rstrip('-')}{MANUAL_INFIX}{suffix}"
 
 
-def build_job(cronjob: dict[str, Any], *, name: str, triggered_by: str) -> dict[str, Any]:
+def no_cache_args(cronjob: dict[str, Any]) -> list[str]:
+    """
+    The arguments a CronJob declares for a run without cache.
+
+    Args:
+        cronjob (dict[str, Any]): The CronJob object.
+
+    Returns:
+        list[str]: Empty when it offers none.
+    """
+    annotations = (cronjob.get("metadata") or {}).get("annotations") or {}
+    return str(annotations.get(NO_CACHE_ARGS_ANNOTATION) or "").split()
+
+
+def build_job(
+    cronjob: dict[str, Any], *, name: str, triggered_by: str, extra_args: list[str] | None = None
+) -> dict[str, Any]:
     """
     Build a Job body from a CronJob's `jobTemplate`, as `kubectl create job --from` does.
 
@@ -45,6 +62,7 @@ def build_job(cronjob: dict[str, Any], *, name: str, triggered_by: str) -> dict[
         cronjob (dict[str, Any]): The CronJob object as the API returned it.
         name (str): The new Job's name.
         triggered_by (str): The actor id, recorded as an annotation.
+        extra_args (list[str] | None): Appended to the first container's command line.
 
     Returns:
         dict[str, Any]: The Job: template labels/annotations and spec, the CronJob as owner and
@@ -58,6 +76,12 @@ def build_job(cronjob: dict[str, Any], *, name: str, triggered_by: str) -> dict[
         INSTANTIATE_ANNOTATION: "manual",
         TRIGGERED_BY_ANNOTATION: triggered_by,
     }
+    spec = copy.deepcopy(template["spec"])
+    if extra_args:
+        container = spec["template"]["spec"]["containers"][0]
+        # `args` follow `command`, so extend whichever ends the command line.
+        key = "args" if container.get("args") else "command"
+        container[key] = [*(container.get(key) or []), *extra_args]
     return {
         "apiVersion": "batch/v1",
         "kind": "Job",
@@ -76,7 +100,7 @@ def build_job(cronjob: dict[str, Any], *, name: str, triggered_by: str) -> dict[
                 }
             ],
         },
-        "spec": copy.deepcopy(template["spec"]),
+        "spec": spec,
     }
 
 
@@ -212,6 +236,7 @@ def cronjob_info(cronjob: dict[str, Any], jobs: list[JobInfo]) -> CronJobInfo:
         last_schedule_time=status.get("lastScheduleTime"),
         last_successful_time=status.get("lastSuccessfulTime"),
         warning=(meta.get("annotations") or {}).get(TRIGGER_WARNING_ANNOTATION),
+        no_cache_available=bool(no_cache_args(cronjob)),
         active=any(j.state in ("active", "pending") for j in newest),
         jobs=tuple(newest),
     )
