@@ -497,7 +497,7 @@ Moved to `docs/notes/session-log.md`: blocked users (ADR-0072) and the renamer's
 pass (watch `aci.bcs_rate_limited`; the default pacing is above the documented 50/h). A cold first run takes hours.
 `collectors.aci.siteFabricMap` must be filled before enabling (empty = exit 2). Operator decided 2026-11-30: every role
 sees `aci`, bmhgen does not consume it (ADR-0073). Added the same day: MAC-cache invalidation (`--purge-mac-cache`,
-`macCacheDays`), a 1-day interface cache, aligned leaf cards. **Next, agreed with the operator, a second PR:** a live
+`macCacheDays`), a 1-day interface cache, aligned leaf cards, and the Jobs page's "Run without cache" (ADR-0055). **Next, agreed with the operator, a second PR:** a live
 Dell recheck on refresh and `/servers/available` (iDRAC plus `/interface_info` only, never `/leaf_port_by_mac`) and a
 CRITICAL health policy for a `HOSTED_CLUSTER` server with any linked NIC in `access` mode. That replaces ADR-0073's
 "no per-server refresh".
