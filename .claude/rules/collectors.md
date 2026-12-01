@@ -236,7 +236,8 @@ the global and filter on the override, silently.
   account is waited out and the same MAC retried (`LeafPort.rate_limited`), never skipped while budget remains. One server never aborts the run (reader, build, write are each contained), a CAS conflict rebuilds over the fresh
   `aci`, an iDRAC body with no `Members` is a failed read, and a BCS body is never stored (fixed sentences only).
   A linked NIC's cached MAC is verified after `macCacheDays` (spread by `mac_is_due`) or when its port errors; a skipped
-  verification keeps the cached answer, a miss deletes it. The interface cache must live less than the schedule.
+  verification keeps the cached answer, a miss deletes it. Port details are never cached. Send `interface_info` the port whole (`1/5`); each lookup uses a new connection with
+  no cookies and a 36 s per-account gap (the limit is per BCS pod); a 5xx or timeout is retried once.
 
 ## The research bar for any vendor work
 

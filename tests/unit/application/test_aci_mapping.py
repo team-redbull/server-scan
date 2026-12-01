@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -100,7 +100,6 @@ class _Repo:
 @dataclass
 class _Cache:
     macs: dict[str, tuple[str, str, str]] = field(default_factory=dict)
-    interfaces: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     async def mac_map(self) -> dict[str, tuple[str, str, str]]:
         return dict(self.macs)
@@ -110,12 +109,6 @@ class _Cache:
 
     async def delete_mac(self, key: str) -> None:
         self.macs.pop(key, None)
-
-    async def interface_map(self, max_age: timedelta) -> dict[str, dict[str, Any]]:
-        return dict(self.interfaces)
-
-    async def put_interface(self, key: str, data: dict[str, Any]) -> None:
-        self.interfaces[key] = data
 
 
 @dataclass
@@ -131,7 +124,9 @@ class _Fabric:
             mac, LeafPort(LookupKind.MISS, detail="backplane mac not found in the fabric")
         )
 
-    async def interface_info(self, fabric: str, leaf_dn: str, interface: str) -> InterfaceInfo:
+    async def interface_info(
+        self, fabric: str, leaf_dn: str, interface: str, not_after: float = 0.0
+    ) -> InterfaceInfo:
         self.interface_calls += 1
         return self.info
 
@@ -194,7 +189,6 @@ async def test_writes_a_first_scan_caches_it_and_audits_it() -> None:
     assert aci.nics[0].leaf_dn == "topology/pod-1/node-101"
     assert aci.nics[0].mode == "trunk"
     assert cache.macs[f"Fabric-A|{_MAC_A}"][:2] == ("Leaf-101-F1-P1-R1-U01", "1/36")
-    assert list(cache.interfaces) == ["Fabric-A|topology/pod-1/node-101|36"]
     assert audit.events[0]["type"] is EventType.ACI_CHANGED
     assert audit.events[0]["actor"] == ACI_ACTOR
     assert audit.events[0]["data"]["first_scan"] is True
@@ -212,7 +206,7 @@ async def test_a_second_identical_run_writes_nothing_and_looks_nothing_up() -> N
     assert summary.unchanged == 1
     assert summary.written == 0
     assert summary.mac_cache_hits == 1
-    assert summary.interface_cached == 1
+    assert fabric.interface_calls == 2
     assert fabric.looked_up == [_MAC_A]
     assert repo.docs[0]["revision"] == revision
     assert len(audit.events) == 1
@@ -363,11 +357,10 @@ async def test_a_bad_interface_answer_is_not_cached() -> None:
     fabric = _Fabric(
         {_MAC_A: _resolved()}, info=InterfaceInfo(InterfaceKind.ERROR, {}, "might not be ethernet")
     )
-    service, _, cache, _ = _service(repo, reader, fabric)
+    service, *_ = _service(repo, reader, fabric)
 
     await service.run()
 
-    assert cache.interfaces == {}
     assert repo.docs[0]["aci"]["nics"][0]["status"] == "interface_error"
 
 
@@ -403,7 +396,7 @@ async def test_a_dry_run_writes_nothing_anywhere() -> None:
 
     assert summary.written == 1
     assert repo.writes == []
-    assert cache.macs == {} and cache.interfaces == {}
+    assert cache.macs == {}
     assert audit.events == []
 
 
@@ -753,7 +746,9 @@ class _YieldingFabric(_Fabric):
         self.lookups_in_flight -= 1
         return await _Fabric.leaf_port(self, fabric, mac)
 
-    async def interface_info(self, fabric: str, leaf_dn: str, interface: str) -> InterfaceInfo:
+    async def interface_info(
+        self, fabric: str, leaf_dn: str, interface: str, not_after: float = 0.0
+    ) -> InterfaceInfo:
         self.ports_in_flight += 1
         self.most_ports = max(self.most_ports, self.ports_in_flight)
         await asyncio.sleep(0.001)
@@ -774,7 +769,7 @@ def _fresh_cache(**ports: str) -> _Cache:
 
 async def test_two_servers_sharing_a_moved_mac_are_both_written_correctly() -> None:
     repo, reader = _fleet(_MAC_A, _MAC_A)
-    fabric = _YieldingFabric({_MAC_A: _resolved("Leaf-205", "1/7")}, bad_ports={"36"})
+    fabric = _YieldingFabric({_MAC_A: _resolved("Leaf-205", "1/7")}, bad_ports={"1/36"})
     service, *_ = _service(repo, reader, fabric, _fresh_cache(**{_MAC_A: "1/36"}))
 
     await service.run()
@@ -788,7 +783,7 @@ async def test_two_servers_sharing_a_moved_mac_are_both_written_correctly() -> N
 async def test_a_healthy_cached_server_is_not_held_up_by_another_ones_relookup() -> None:
     repo, reader = _fleet(_MAC_A, _MAC_B)
     gate = asyncio.Event()
-    fabric = _YieldingFabric({_MAC_A: _resolved("Leaf-205", "1/7")}, bad_ports={"36"}, gate=gate)
+    fabric = _YieldingFabric({_MAC_A: _resolved("Leaf-205", "1/7")}, bad_ports={"1/36"}, gate=gate)
     service, *_ = _service(repo, reader, fabric, _fresh_cache(**{_MAC_A: "1/36", _MAC_B: "1/2"}))
 
     run = asyncio.create_task(service.run())
@@ -808,7 +803,7 @@ async def test_at_most_one_lookup_and_four_cached_servers_run_at_once() -> None:
     macs = [f"8c:44:a5:c1:af:{i:02x}" for i in range(24)]
     repo, reader = _fleet(*macs)
     cache = _fresh_cache(**{mac: f"1/{i}" for i, mac in enumerate(macs[:12])})
-    bad = {str(i) for i in range(3)}
+    bad = {f"1/{i}" for i in range(3)}
     fabric = _YieldingFabric({mac: _resolved("Leaf-205", f"1/{40}") for mac in macs}, bad_ports=bad)
     service, *_ = _service(repo, reader, fabric, cache)
 
@@ -878,8 +873,10 @@ async def test_an_early_write_never_loses_the_details_a_later_write_needs() -> N
 
     @dataclass
     class _NewPortFails(_Fabric):
-        async def interface_info(self, fabric: str, leaf_dn: str, interface: str) -> InterfaceInfo:
-            if interface == "36":
+        async def interface_info(
+            self, fabric: str, leaf_dn: str, interface: str, not_after: float = 0.0
+        ) -> InterfaceInfo:
+            if interface == "1/36":
                 return InterfaceInfo(InterfaceKind.FAILED, {}, "timeout")
             return self.info
 

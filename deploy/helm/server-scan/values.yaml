@@ -719,9 +719,10 @@ aci:
   macFixups: {}
   # iDRACs read at once.
   idracConcurrency: 16
-  # Days a switch interface answer is reused. Under the weekly schedule keep it below 7,
-  # or last week's entry still counts as fresh; /interface_info is not rate-limited.
-  interfaceCacheDays: 1
+  # Least seconds between one BCS account's lookups. BCS allows 50 an hour per account on each
+  # of its pods, and every lookup opens a new connection so they spread. Raise it if the log
+  # shows many aci.bcs_rate_limited lines.
+  lookupIntervalSeconds: 36
   # Longest a MAC's leaf/port is trusted before it is looked up again (rate-limited, so
   # entries expire spread over the last quarter). A port that errors is re-looked up at once.
   macCacheDays: 90

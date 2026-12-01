@@ -32,7 +32,7 @@ metadata:
     app.kubernetes.io/part-of: server-scan
   annotations:
     # The Jobs page's "Run without cache" appends exactly these (ADR-0073).
-    server-scan.io/no-cache-args: "--purge-mac-cache --purge-interface-cache"
+    server-scan.io/no-cache-args: "--purge-mac-cache"
     server-scan.io/trigger-warning: "A cold run uses the BCS rate limit for hours; the weekly run retries anyway."
 spec:
   schedule: {{ $aci.schedule | default "17 1 * * 1" | quote }}
@@ -86,8 +86,8 @@ spec:
                   value: {{ toJson ($aci.macFixups | default dict) | quote }}
                 - name: INVENTORY_ACI_IDRAC_CONCURRENCY
                   value: {{ ternary $aci.idracConcurrency 16 (hasKey $aci "idracConcurrency") | quote }}
-                - name: INVENTORY_ACI_INTERFACE_CACHE_DAYS
-                  value: {{ ternary $aci.interfaceCacheDays 1 (hasKey $aci "interfaceCacheDays") | quote }}
+                - name: INVENTORY_ACI_LOOKUP_INTERVAL_SECONDS
+                  value: {{ ternary $aci.lookupIntervalSeconds 36 (hasKey $aci "lookupIntervalSeconds") | quote }}
                 - name: INVENTORY_ACI_MAC_CACHE_DAYS
                   value: {{ ternary $aci.macCacheDays 90 (hasKey $aci "macCacheDays") | quote }}
                 - name: INVENTORY_ACI_LOOKUP_BUDGET_SECONDS

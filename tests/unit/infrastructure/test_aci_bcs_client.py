@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import ssl
+import threading
 from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import ClassVar
 
 import httpx
 import pytest
@@ -87,7 +90,7 @@ async def test_resolves_a_mac_and_paces_the_next_call() -> None:
 
     assert first.kind is LookupKind.RESOLVED
     assert (first.leaf, first.port) == ("Leaf-101-F1-P1-R1-U01", "1/36")
-    assert clock.slept == [19.0]  # 20 s start, shrunk 5 % by the success
+    assert clock.slept == [36.0]  # the least gap; a success never shrinks it further
     await client.aclose()
 
 
@@ -115,7 +118,7 @@ async def test_a_429_cools_the_account_and_retries_on_the_next() -> None:
     assert client.rate_limited == 1
     account = client._accounts[0]
     assert account.cooldown_until == pytest.approx(clock.now + 70.0)
-    assert account.interval == pytest.approx(32.0)
+    assert account.interval == pytest.approx(57.6)
     await client.aclose()
 
 
@@ -436,3 +439,135 @@ async def test_a_failed_token_renewal_rotates_on_and_keeps_the_rate_limit_flag()
 
     assert answer.kind is LookupKind.SKIPPED
     assert answer.rate_limited is True
+
+
+class _PerConnection(BaseHTTPRequestHandler):
+    """A keep-alive BCS recording which connection and cookie each request arrived with."""
+
+    protocol_version = "HTTP/1.1"
+    seen: ClassVar[list[tuple[str, int, str | None]]] = []
+
+    def log_message(self, format: str, *args: object) -> None:
+        return None
+
+    def _answer(self, body: dict[str, str]) -> None:
+        self.seen.append((self.path.split("?")[0], self.client_address[1], self.headers["Cookie"]))
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Set-Cookie", "pod=one; Path=/")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self._answer({"answer": "jwt"})
+
+    def do_GET(self) -> None:
+        self._answer({"leaf": "Leaf-101", "port": "1/36", "speed": "25G"})
+
+
+async def test_every_lookup_opens_a_new_connection_and_sends_no_cookie() -> None:
+    _PerConnection.seen = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _PerConnection)
+    serve = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+    serve.start()
+    clock = _Clock()
+    client = BcsClient(
+        base_url=f"http://127.0.0.1:{server.server_port}",
+        accounts=[("u1", "p1")],
+        verify_tls=False,
+        timeout_seconds=5,
+        clock=clock,
+        sleep=clock.sleep,
+    )
+    try:
+        await client.login()
+        for number in range(3):
+            await client.leaf_port("Fabric-A", f"m{number}")
+        for number in range(3):
+            await client.interface_info("Fabric-A", "topology/pod-1/node-101", f"1/{number}")
+    finally:
+        await client.aclose()
+        server.shutdown()
+        server.server_close()
+
+    lookups = [(port, cookie) for path, port, cookie in _PerConnection.seen if "mac" in path]
+    ports = [port for path, port, _ in _PerConnection.seen if path == "/interface_info"]
+    assert len({port for port, _ in lookups}) == 3
+    assert [cookie for _, cookie in lookups] == [None] * 3
+    assert len(set(ports)) == 1
+
+
+async def test_an_account_waits_36_seconds_between_lookups_even_after_successes() -> None:
+    clock = _Clock()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/Login/getAuth":
+            return _login_ok(request)
+        return httpx.Response(200, json={"leaf": "Leaf-101", "port": "1/36"})
+
+    client = _client(handler, [("u1", "p1")], clock)
+    await client.login()
+    for number in range(4):
+        await client.leaf_port("Fabric-A", f"m{number}")
+
+    assert clock.slept == [36.0, 36.0, 36.0]
+
+
+@pytest.mark.parametrize("failure", ["500", "timeout"])
+@pytest.mark.parametrize("path", ["/leaf_port_by_mac", "/interface_info"])
+async def test_a_temporary_failure_is_retried_once(path: str, failure: str) -> None:
+    clock = _Clock()
+    calls: list[str] = []
+    failing = {"left": 1}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/Login/getAuth":
+            return _login_ok(request)
+        calls.append(request.url.path)
+        if failing["left"]:
+            failing["left"] -= 1
+            if failure == "timeout":
+                raise httpx.ReadTimeout("slow", request=request)
+            return httpx.Response(500, text="<html>Internal Server Error</html>")
+        return httpx.Response(200, json={"leaf": "Leaf-101", "port": "1/36", "speed": "25G"})
+
+    client = _client(handler, [("u1", "p1")], clock)
+    await client.login()
+
+    async def call() -> object:
+        if path == "/interface_info":
+            return (await client.interface_info("Fabric-A", "topology/pod-1/node-101", "1/5")).kind
+        return (await client.leaf_port("Fabric-A", "m1")).kind
+
+    assert await call() in (InterfaceKind.OK, LookupKind.RESOLVED)
+    assert calls == [path, path]
+    assert clock.slept[0] == 10.0
+
+    failing["left"] = 5
+    calls.clear()
+    assert await call() in (InterfaceKind.FAILED, LookupKind.SKIPPED)
+    assert calls == [path, path]
+
+
+async def test_a_retry_that_would_end_past_the_time_limit_is_not_made() -> None:
+    clock = _Clock()
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/Login/getAuth":
+            return _login_ok(request)
+        calls.append(request.url.path)
+        return httpx.Response(500, text="<html>Internal Server Error</html>")
+
+    client = _client(handler, [("u1", "p1")], clock)
+    await client.login()
+
+    lookup = await client.leaf_port("Fabric-A", "m1", clock.now + 9)
+    info = await client.interface_info("Fabric-A", "topology/pod-1/node-101", "1/5", clock.now + 9)
+
+    assert (lookup.kind, info.kind) == (LookupKind.SKIPPED, InterfaceKind.FAILED)
+    assert calls == ["/leaf_port_by_mac", "/interface_info"]
+    assert clock.slept == []
+    await client.aclose()

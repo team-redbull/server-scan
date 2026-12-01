@@ -2057,10 +2057,11 @@ known MAC corruptions (`app.domain.services.aci.mac_candidates`), resolves each 
 and then BCS `/leaf_port_by_mac` (`app.infrastructure.aci.bcs_client`: one JWT and pacing state per account, a 429
 rotates to the next one, and when all are limited the job waits and retries the MAC, within
 `INVENTORY_ACI_LOOKUP_BUDGET_SECONDS`), and reads each resolved port's AEP, policy,
-bindings and neighbours from `/interface_info` (cached `INVENTORY_ACI_INTERFACE_CACHE_DAYS`). Caches are
-`aci_mac_cache` and `aci_interface_cache` (`app.infrastructure.mongodb.aci_cache_repository`), successes only. A MAC
-older than `INVENTORY_ACI_MAC_CACHE_DAYS` (spread, `mac_is_due`), or whose port errors, is looked up again (link-down NICs excepted); the
-interface entry lives one day (ADR-0073 on invalidation).
+bindings and neighbours from `/interface_info` (never cached). The one cache is
+`aci_mac_cache` (`app.infrastructure.mongodb.aci_cache_repository`), successes only. Each lookup opens a new
+connection with no cookies, because the limit is counted per BCS pod; a temporary failure is retried once. A MAC
+older than `INVENTORY_ACI_MAC_CACHE_DAYS` (spread, `mac_is_due`), or whose port errors, is looked up again (link-down NICs excepted); (ADR-0073 on
+invalidation).
 Each server's new `aci` is built by `build_nic`, which keeps last-known data for a skipped lookup or a failed port
 read, then written by `set_aci` with a revision CAS only when its content (all but `observed_at`) changed, with one
 `ACI_CHANGED` event. A server whose iDRAC read failed keeps its stored `aci`. Ingest, "Fetch now" and

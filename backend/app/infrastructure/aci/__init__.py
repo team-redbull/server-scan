@@ -1,1 +1,1 @@
-"""Adapters for the weekly ACI leaf-port job: BCS client, iDRAC reader, caches (ADR-0073)."""
+"""Adapters for the weekly ACI leaf-port job: BCS client, iDRAC reader, MAC cache (ADR-0073)."""

@@ -125,6 +125,8 @@ def configure_logging(*, level: str, service_name: str, environment: str) -> Non
 
     # Its DEBUG trace prints response headers, a Redfish session's X-Auth-Token included.
     logging.getLogger("httpcore").setLevel(logging.INFO)
+    # Its DEBUG heartbeats were about two thirds of a job's log.
+    logging.getLogger("pymongo").setLevel(logging.INFO)
 
     # Redundant with `RequestContextMiddleware`'s one line per request.
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)

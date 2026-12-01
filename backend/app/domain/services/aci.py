@@ -236,17 +236,18 @@ def leaf_dn(leaf: str) -> str | None:
 
 def interface_arg(port: str) -> str:
     """
-    The `interface` argument for a leaf port.
+    The `interface` argument for a leaf port: the port whole, less a literal `eth` prefix.
+
+    The module is part of the ACI DN (`phys-[eth1/5]`); sending only `5` queries a port that
+    does not exist, which BCS answers with `Server error: 'ethpmPhysIf'`.
 
     Args:
-        port (str): `1/36`, `eth1/36` or a breakout `1/5/4`.
+        port (str): `1/36`, `eth1/36`, a breakout `1/5/4` or a FEX `112/1/39`.
 
     Returns:
-        str: `36` for a plain port; a breakout is passed whole (`1/5/4`).
+        str: `1/36`, `1/5/4`, `112/1/39`.
     """
-    bare = _ETH_PREFIX.sub("", port.strip())
-    parts = bare.split("/")
-    return parts[-1] if len(parts) == 2 else bare
+    return _ETH_PREFIX.sub("", port.strip())
 
 
 def port_mode(aep: str | None) -> str | None:

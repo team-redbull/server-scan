@@ -109,3 +109,4 @@ def test_debug_logging_never_includes_the_http_header_trace() -> None:
     configure_logging(level="DEBUG", service_name="s", environment="development")
 
     assert not logging.getLogger("httpcore.http11").isEnabledFor(logging.DEBUG)
+    assert not logging.getLogger("pymongo.topology").isEnabledFor(logging.DEBUG)

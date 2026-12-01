@@ -4,7 +4,7 @@ Run weekly by the server-scan chart's `aci-map` CronJob (`concurrencyPolicy: For
 scheduled runs never overlap). The iDRAC login is its own (`INVENTORY_ACI_IDRAC_*`).
 
 Usage:
-    uv run python -m tools.collect_aci [--dry-run] [--purge-interface-cache] [--purge-mac-cache]
+    uv run python -m tools.collect_aci [--dry-run] [--purge-mac-cache]
 
 Exit codes: 0 done (per-server problems are logged, not fatal), 1 no BCS account could log in or
 no non-excluded Dell server was read (no BMC host, unmapped site or failed iDRAC read), 2 the
@@ -32,6 +32,7 @@ from app.infrastructure.aci.bcs_client import (
     BcsClient,
     BcsConfigError,
     BcsLoginError,
+    Pacing,
     parse_accounts,
 )
 from app.infrastructure.aci.credentials import (
@@ -147,7 +148,6 @@ def build_config(settings: Settings, *, dry_run: bool) -> AciConfig:
         exclude=[e.strip().lower() for e in settings.aci_exclude_servers.split(",") if e.strip()],
         mac_fixups=parse_fixups(settings.aci_mac_fixups),
         idrac_concurrency=settings.aci_idrac_concurrency,
-        interface_max_age=timedelta(days=settings.aci_interface_cache_days),
         mac_max_age=timedelta(days=settings.aci_mac_cache_days),
         lookup_budget_seconds=settings.aci_lookup_budget_seconds,
         dry_run=dry_run,
@@ -162,16 +162,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         argv (list[str] | None): Arguments, or None for `sys.argv`.
 
     Returns:
-        argparse.Namespace: `dry_run`, `purge_interface_cache` and `purge_mac_cache`.
+        argparse.Namespace: `dry_run` and `purge_mac_cache`.
     """
     parser = argparse.ArgumentParser(prog="python -m tools.collect_aci", description=__doc__)
     parser.add_argument(
-        "--dry-run", action="store_true", help="read and resolve, write nothing (caches included)"
-    )
-    parser.add_argument(
-        "--purge-interface-cache",
+        "--dry-run",
         action="store_true",
-        help="drop every cached interface_info entry first (after a BCS outage poisoned it)",
+        help="read and resolve, write nothing (the cache included)",
     )
     parser.add_argument(
         "--purge-mac-cache",
@@ -208,7 +205,6 @@ def _log_summary(summary: AciRunSummary) -> None:
         rate_limit_waits=summary.rate_limit_waits,
         rate_limit_wait_seconds=summary.rate_limit_wait_seconds,
         stale_skipped=summary.stale_skipped,
-        interface_cached=summary.interface_cached,
         interface_fetched=summary.interface_fetched,
         written=summary.written,
         unchanged=summary.unchanged,
@@ -245,6 +241,11 @@ async def _run(args: argparse.Namespace) -> int:
             verify_tls=settings.aci_bcs_verify_tls,
             timeout_seconds=settings.aci_bcs_timeout_seconds,
             ca_bundle=settings.aci_bcs_ca_bundle,
+            pacing=Pacing(
+                start=settings.aci_lookup_interval_seconds,
+                floor=settings.aci_lookup_interval_seconds,
+                ceiling=max(Pacing().ceiling, settings.aci_lookup_interval_seconds),
+            ),
         )
     except (ConfigError, BcsConfigError, OSError, ssl.SSLError) as exc:
         logger.error("aci.config_invalid", error=str(exc))  # noqa: TRY400 - the message is the cause
@@ -258,7 +259,7 @@ async def _run(args: argparse.Namespace) -> int:
         bcs_ca_bundle=settings.aci_bcs_ca_bundle or None,
         idrac_verify_tls=settings.aci_idrac_verify_tls,
         idrac_ca_bundle=settings.redfish_ca_bundle or None,
-        interface_cache_days=settings.aci_interface_cache_days,
+        lookup_interval_seconds=settings.aci_lookup_interval_seconds,
         mac_cache_days=settings.aci_mac_cache_days,
         log_level=settings.log_level,
     )
@@ -276,10 +277,6 @@ async def _run(args: argparse.Namespace) -> int:
     try:
         cache = MongoAciCacheRepository(mongo)
         await bcs.login()
-        if args.purge_interface_cache and args.dry_run:
-            logger.warning("aci.interface_cache_purge_skipped", reason="--dry-run writes nothing")
-        elif args.purge_interface_cache:
-            logger.info("aci.interface_cache_purged", deleted=await cache.purge_interfaces())
         if args.purge_mac_cache and args.dry_run:
             logger.warning("aci.mac_cache_purge_skipped", reason="--dry-run writes nothing")
         elif args.purge_mac_cache:

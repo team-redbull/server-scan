@@ -90,7 +90,7 @@ def test_a_good_config_parses() -> None:
             aci_exclude_servers=" Lab-Box-01 , ,-TEST-",
             aci_mac_fixups='{"38-AA-09-DC-1B-AA": "38-AA-09-DC-1B-AB"}',
             aci_idrac_concurrency=4,
-            aci_interface_cache_days=2.5,
+            aci_lookup_interval_seconds=50,
             aci_lookup_budget_seconds=60.0,
         ),
         dry_run=True,
@@ -99,7 +99,6 @@ def test_a_good_config_parses() -> None:
     assert config.exclude == ["lab-box-01", "-test-"]
     assert dict(config.mac_fixups) == {"38:aa:09:dc:1b:aa": "38:aa:09:dc:1b:ab"}
     assert config.idrac_concurrency == 4
-    assert config.interface_max_age.total_seconds() == 2.5 * 86400
     assert config.lookup_budget_seconds == 60.0
     assert config.dry_run is True
 
@@ -108,7 +107,6 @@ def test_a_minimal_config_takes_the_defaults() -> None:
     config = build_config(_settings(), dry_run=False)
     assert config.exclude == []
     assert dict(config.mac_fixups) == {}
-    assert config.interface_max_age.days == 1
     assert config.mac_max_age.days == 90
     assert config.dry_run is False
 

@@ -74,7 +74,7 @@ class AciRepository(Protocol):
 
 
 class AciCache(Protocol):
-    """The MAC and interface caches."""
+    """The MAC cache."""
 
     async def mac_map(self) -> dict[str, tuple[str, str, str]]:
         """Every cached MAC resolution: (leaf, port, resolved_at)."""
@@ -88,14 +88,6 @@ class AciCache(Protocol):
         """Forget one MAC."""
         ...
 
-    async def interface_map(self, max_age: timedelta) -> dict[str, dict[str, Any]]:
-        """Fresh interface entries."""
-        ...
-
-    async def put_interface(self, key: str, data: dict[str, Any]) -> None:
-        """Remember one port's enrichment."""
-        ...
-
 
 class AciFabric(Protocol):
     """The BCS calls."""
@@ -104,8 +96,10 @@ class AciFabric(Protocol):
         """Resolve one MAC (rate-limited), sending nothing at or after `not_after`."""
         ...
 
-    async def interface_info(self, fabric: str, leaf_dn: str, interface: str) -> InterfaceInfo:
-        """Read one port's enrichment."""
+    async def interface_info(
+        self, fabric: str, leaf_dn: str, interface: str, not_after: float
+    ) -> InterfaceInfo:
+        """Read one port's enrichment, retrying nothing at or after `not_after`."""
         ...
 
 
@@ -143,17 +137,15 @@ class AciConfig:
         exclude (list[str]): Lowercased names or name substrings to leave out.
         mac_fixups (Mapping[str, str]): Corrupted MAC -> true MAC, normalized.
         idrac_concurrency (int): iDRACs read at once.
-        interface_max_age (timedelta): The interface cache's time to live.
         mac_max_age (timedelta): The longest a cached MAC resolution is trusted unverified.
         lookup_budget_seconds (float): Wall clock for rate-limited lookups and their waits.
-        dry_run (bool): Read and resolve, but write nothing (caches included).
+        dry_run (bool): Read and resolve, but write nothing (the cache included).
     """
 
     site_fabric: Mapping[str, str]
     exclude: list[str] = field(default_factory=list)
     mac_fixups: Mapping[str, str] = field(default_factory=dict)
     idrac_concurrency: int = 16
-    interface_max_age: timedelta = timedelta(days=1)
     mac_max_age: timedelta = timedelta(days=90)
     lookup_budget_seconds: float = 36000.0
     dry_run: bool = False
@@ -177,7 +169,6 @@ class AciRunSummary:
         mac_misses (int): MACs the fabric does not know.
         mac_skipped (int): Lookups skipped (429 on every account, budget, transport).
         stale_skipped (int): Link-down NICs not looked up.
-        interface_cached (int): Ports answered from the cache.
         interface_fetched (int): Ports read from BCS.
         written (int): Servers whose `aci` was written (or would be, in a dry run).
         unchanged (int): Servers whose `aci` content was already current.
@@ -202,7 +193,6 @@ class AciRunSummary:
     mac_misses: int = 0
     mac_skipped: int = 0
     stale_skipped: int = 0
-    interface_cached: int = 0
     interface_fetched: int = 0
     written: int = 0
     unchanged: int = 0
@@ -249,7 +239,6 @@ class _Run:
         pending (dict): Never-seen (fabric, MAC) still to look up -> candidate MACs.
         unverified (dict): Answered from cache and not re-checked -> the cached MAC.
         due (dict): Of those, old enough to re-check this run.
-        cached_ports (dict): The fresh interface cache entries.
         ports (dict): (fabric, leaf, port) -> the one read of it this run.
         lookups_planned (int): How many never-seen MACs there were.
         lookups_done (int): How many have been handled.
@@ -263,7 +252,6 @@ class _Run:
     pending: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     unverified: dict[tuple[str, str], str] = field(default_factory=dict)
     due: dict[tuple[str, str], str] = field(default_factory=dict)
-    cached_ports: dict[str, dict[str, Any]] = field(default_factory=dict)
     ports: dict[tuple[str, str, str], asyncio.Task[InterfaceInfo]] = field(default_factory=dict)
     lookups_planned: int = 0
     lookups_done: int = 0
@@ -307,7 +295,7 @@ class AciMappingService:
 
         Args:
             repo (AciRepository): The servers collection.
-            cache (AciCache): The MAC and interface caches.
+            cache (AciCache): The MAC cache.
             fabric (AciFabric): The BCS client.
             reader (SwitchReader): The iDRAC reader.
             audit (AuditRecorder): The audit trail.
@@ -665,13 +653,13 @@ class AciMappingService:
 
     async def _port(self, fabric: str, leaf: str, port: str, run: _Run) -> InterfaceInfo:
         """
-        Read one port's enrichment: cache first, then BCS (not rate-limited).
+        Read one port's enrichment from BCS (not rate-limited, so never cached).
 
         Args:
             fabric (str): The fabric.
             leaf (str): The leaf name.
             port (str): The port.
-            run (_Run): The cached entries, the budget and the counters.
+            run (_Run): The budget and the counters.
 
         Returns:
             InterfaceInfo: The answer.
@@ -679,21 +667,13 @@ class AciMappingService:
         dn = leaf_dn(leaf)
         if dn is None:
             return InterfaceInfo(InterfaceKind.ERROR, {}, f"no node id in leaf name {leaf!r}")
-        key = f"{fabric}|{dn}|{interface_arg(port)}"
-        if key in run.cached_ports:
-            run.summary.interface_cached += 1
-            return InterfaceInfo(InterfaceKind.OK, run.cached_ports[key])
         async with run.port_gate:
             # Ports are not rate-limited: waits may spend the whole budget, so allow a little more.
-            if self._clock() >= run.deadline + _PORT_GRACE_SECONDS:
+            not_after = run.deadline + _PORT_GRACE_SECONDS
+            if self._clock() >= not_after:
                 return InterfaceInfo(InterfaceKind.FAILED, {}, "lookup budget spent")
-            info = await self._fabric.interface_info(fabric, dn, interface_arg(port))
+            info = await self._fabric.interface_info(fabric, dn, interface_arg(port), not_after)
         run.summary.interface_fetched += 1
-        if info.kind is InterfaceKind.OK and not self._config.dry_run:
-            try:
-                await self._cache.put_interface(key, info.data)
-            except Exception as exc:  # a lost cache entry, never a lost run
-                self._error(run.summary, "cache", key, f"{type(exc).__name__}: {exc}")
         return info
 
     async def _interfaces(
@@ -1001,7 +981,6 @@ class AciMappingService:
             seconds=round(self._clock() - phase),
         )
         await self._plan(targets, run)
-        run.cached_ports = await self._cache.interface_map(self._config.interface_max_age)
         ready = [t for t in targets if not any(k in run.pending for k in t.keys)]
         waiting = [t for t in targets if any(k in run.pending for k in t.keys)]
         logger.info(
@@ -1054,7 +1033,6 @@ class AciMappingService:
             phase,
             macs_reverified=summary.mac_reverified,
             macs_moved=summary.mac_moved,
-            interfaces_cached=summary.interface_cached,
             interfaces_fetched=summary.interface_fetched,
         )
         summary.seconds = round(self._clock() - started)
