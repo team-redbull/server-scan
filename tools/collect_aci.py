@@ -34,13 +34,20 @@ from app.infrastructure.aci.bcs_client import (
     BcsLoginError,
     parse_accounts,
 )
+from app.infrastructure.aci.credentials import (
+    BCS_ACCOUNTS,
+    IDRAC_PASSWORD,
+    IDRAC_USERNAME,
+    BcsAccountsReloader,
+    CredentialFiles,
+    IdracCredentialSource,
+)
 from app.infrastructure.aci.idrac_switch import IdracSwitchReader
 from app.infrastructure.logging import configure_logging
 from app.infrastructure.mongodb import MongoClientHolder
 from app.infrastructure.mongodb.aci_cache_repository import MongoAciCacheRepository
 from app.infrastructure.mongodb.audit_event_repository import MongoAuditEventRepository
 from app.infrastructure.mongodb.server_repository import MongoServerRepository
-from app.infrastructure.providers.redfish.targets import RedfishCredential
 
 logger = structlog.get_logger(__name__)
 
@@ -79,6 +86,26 @@ def parse_fixups(raw: str) -> dict[str, str]:
     return {normalize_mac(k): normalize_mac(v) for k, v in data.items()}
 
 
+def credential_files(settings: Settings) -> CredentialFiles:
+    """
+    The credentials as they are now: the mounted files, else the environment.
+
+    Args:
+        settings (Settings): The process settings.
+
+    Returns:
+        CredentialFiles: Re-read on every `get`.
+    """
+    return CredentialFiles(
+        settings.aci_credentials_dir,
+        {
+            BCS_ACCOUNTS: settings.aci_bcs_accounts.get_secret_value(),
+            IDRAC_USERNAME: settings.aci_idrac_username,
+            IDRAC_PASSWORD: settings.aci_idrac_password.get_secret_value(),
+        },
+    )
+
+
 def build_config(settings: Settings, *, dry_run: bool) -> AciConfig:
     """
     Parse and check every ACI setting the run needs.
@@ -93,14 +120,15 @@ def build_config(settings: Settings, *, dry_run: bool) -> AciConfig:
     Raises:
         ConfigError: Naming the variable to fix.
     """
+    files = credential_files(settings)
     missing = [
         name
         for name, value in (
             ("INVENTORY_ACI_BCS_URL", settings.aci_bcs_url),
-            ("INVENTORY_ACI_BCS_ACCOUNTS", settings.aci_bcs_accounts.get_secret_value()),
+            (BCS_ACCOUNTS, files.get(BCS_ACCOUNTS)),
             ("INVENTORY_ACI_SITE_FABRIC_MAP", settings.aci_site_fabric_map),
-            ("INVENTORY_ACI_IDRAC_USERNAME", settings.aci_idrac_username),
-            ("INVENTORY_ACI_IDRAC_PASSWORD", settings.aci_idrac_password.get_secret_value()),
+            (IDRAC_USERNAME, files.get(IDRAC_USERNAME)),
+            (IDRAC_PASSWORD, files.get(IDRAC_PASSWORD)),
         )
         if not value.strip()
     ]
@@ -206,9 +234,12 @@ async def _run(args: argparse.Namespace) -> int:
     )
     try:
         config = build_config(settings, dry_run=args.dry_run)
+        files = credential_files(settings)
+        raw_accounts = files.get(BCS_ACCOUNTS)
+        accounts = parse_accounts(raw_accounts)
         bcs = BcsClient(
             base_url=settings.aci_bcs_url,
-            accounts=parse_accounts(settings.aci_bcs_accounts.get_secret_value()),
+            accounts=accounts,
             verify_tls=settings.aci_bcs_verify_tls,
             timeout_seconds=settings.aci_bcs_timeout_seconds,
             ca_bundle=settings.aci_bcs_ca_bundle,
@@ -219,7 +250,8 @@ async def _run(args: argparse.Namespace) -> int:
     logger.info(
         "aci.config_loaded",
         bcs_url=settings.aci_bcs_url,
-        bcs_accounts=len(parse_accounts(settings.aci_bcs_accounts.get_secret_value())),
+        bcs_accounts=len(accounts),
+        credentials_dir=settings.aci_credentials_dir or None,
         bcs_verify_tls=settings.aci_bcs_verify_tls,
         bcs_ca_bundle=settings.aci_bcs_ca_bundle or None,
         idrac_verify_tls=settings.aci_idrac_verify_tls,
@@ -229,11 +261,7 @@ async def _run(args: argparse.Namespace) -> int:
         log_level=settings.log_level,
     )
     reader = IdracSwitchReader(
-        credential=RedfishCredential(
-            name="aci-idrac",
-            username=settings.aci_idrac_username,
-            password=settings.aci_idrac_password.get_secret_value(),
-        ),
+        credential=IdracCredentialSource(files),
         port=settings.aci_idrac_port,
         verify_tls=settings.aci_idrac_verify_tls,
         ca_bundle=settings.redfish_ca_bundle or None,
@@ -261,8 +289,11 @@ async def _run(args: argparse.Namespace) -> int:
             reader=reader,
             audit=AuditService(repo=MongoAuditEventRepository(mongo)),
             config=config,
+            reload=BcsAccountsReloader(files, bcs, raw_accounts),
         )
         summary = await service.run()
+        if bcs.failed_logins:
+            logger.error("aci.bcs_logins_failed", users=bcs.failed_logins)
     except BcsLoginError as exc:
         summary, unavailable = None, str(exc)
     else:

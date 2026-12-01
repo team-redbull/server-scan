@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+import pytest
 
 from app.application.services.aci_mapping import (
     ACI_ACTOR,
@@ -593,3 +596,334 @@ async def test_a_link_down_nic_is_never_reverified_even_when_old_or_erroring() -
 
     assert fabric.looked_up == []
     assert f"Fabric-A|{_MAC_A}" in cache.macs
+
+
+async def test_a_resolved_server_is_written_before_the_next_lookup() -> None:
+    repo = _Repo([_doc("dell-01"), _doc("dell-02", host="10.0.0.2")])
+    reader = _Reader(
+        {"10.0.0.1": SwitchReading(_conns(_MAC_A)), "10.0.0.2": SwitchReading(_conns(_MAC_B))}
+    )
+    written_at_lookup: list[int] = []
+
+    @dataclass
+    class _Watching(_Fabric):
+        async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+            written_at_lookup.append(len(repo.writes))
+            return await _Fabric.leaf_port(self, fabric, mac)
+
+    service, *_ = _service(repo, reader, _Watching({_MAC_A: _resolved(), _MAC_B: _resolved()}))
+
+    await service.run()
+
+    assert written_at_lookup == [0, 1]
+
+
+async def test_a_fully_cached_server_is_written_before_any_lookup() -> None:
+    repo = _Repo([_doc("dell-01"), _doc("dell-02", host="10.0.0.2")])
+    reader = _Reader(
+        {"10.0.0.1": SwitchReading(_conns(_MAC_B)), "10.0.0.2": SwitchReading(_conns(_MAC_A))}
+    )
+    written: list[list[str]] = []
+
+    @dataclass
+    class _Watching(_Fabric):
+        async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+            written.append([server_id for server_id, _ in repo.writes])
+            return await _Fabric.leaf_port(self, fabric, mac)
+
+    cache = _cached_mac("Leaf-101", "1/36", datetime.now(UTC).isoformat())
+    service, *_ = _service(repo, reader, _Watching({_MAC_B: _resolved()}), cache)
+
+    await service.run()
+
+    assert written == [["srv_dell-02"]]
+
+
+async def test_a_job_killed_mid_lookups_keeps_the_servers_already_written() -> None:
+    repo = _Repo([_doc("dell-01"), _doc("dell-02", host="10.0.0.2")])
+    reader = _Reader(
+        {"10.0.0.1": SwitchReading(_conns(_MAC_A)), "10.0.0.2": SwitchReading(_conns(_MAC_B))}
+    )
+
+    @dataclass
+    class _Dying(_Fabric):
+        async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+            if mac == _MAC_B:
+                raise asyncio.CancelledError
+            return await _Fabric.leaf_port(self, fabric, mac)
+
+    service, *_ = _service(repo, reader, _Dying({_MAC_A: _resolved()}))
+
+    with pytest.raises(asyncio.CancelledError):
+        await service.run()
+
+    assert [server_id for server_id, _ in repo.writes] == ["srv_dell-01"]
+
+
+async def test_an_old_mac_that_moved_rewrites_its_server_and_counts_it_once() -> None:
+    cache = _cached_mac("Leaf-101", "1/36", _OLD)
+    fabric = _Fabric({_MAC_A: _resolved("Leaf-205", "1/7")})
+
+    repo, summary = await _run_one(cache, fabric)
+
+    assert [aci["nics"][0]["leaf"] for _, aci in repo.writes] == ["Leaf-101", "Leaf-205"]
+    assert (summary.written, summary.unchanged, summary.conflicts) == (1, 0, 0)
+
+
+async def test_one_port_shared_by_two_cached_servers_is_read_once() -> None:
+    repo = _Repo([_doc("dell-01"), _doc("dell-02", host="10.0.0.2")])
+    reader = _Reader(
+        {"10.0.0.1": SwitchReading(_conns(_MAC_A)), "10.0.0.2": SwitchReading(_conns(_MAC_A))}
+    )
+    cache = _cached_mac("Leaf-101", "1/36", datetime.now(UTC).isoformat())
+    service, fabric, *_ = _service(repo, reader, cache=cache)
+
+    summary = await service.run()
+
+    assert fabric.interface_calls == 1
+    assert summary.written == 2
+
+
+async def test_credentials_are_reloaded_before_every_lookup() -> None:
+    repo = _Repo([_doc("dell-01")])
+    reader = _Reader({"10.0.0.1": SwitchReading(_conns(_MAC_A, _MAC_B))})
+    calls: list[int] = []
+    fabric = _Fabric({_MAC_A: _resolved(), _MAC_B: _resolved()})
+
+    async def reload() -> None:
+        calls.append(len(fabric.looked_up))
+
+    service = AciMappingService(
+        repo=repo,
+        cache=_Cache(),
+        fabric=fabric,
+        reader=reader,
+        audit=_Audit(),
+        config=AciConfig(site_fabric={"sitea": "Fabric-A"}),
+        reload=reload,
+    )
+
+    await service.run()
+
+    assert {0, 1} <= set(calls)
+
+
+async def test_a_failing_reload_never_stops_the_run() -> None:
+    repo = _Repo([_doc("dell-01")])
+    reader = _Reader({"10.0.0.1": SwitchReading(_conns(_MAC_A))})
+
+    async def reload() -> None:
+        raise OSError("secret volume gone")
+
+    service = AciMappingService(
+        repo=repo,
+        cache=_Cache(),
+        fabric=_Fabric({_MAC_A: _resolved()}),
+        reader=reader,
+        audit=_Audit(),
+        config=AciConfig(site_fabric={"sitea": "Fabric-A"}),
+        reload=reload,
+    )
+
+    assert (await service.run()).written == 1
+
+
+_ERROR_INFO = InterfaceInfo(InterfaceKind.ERROR, {}, "might not be ethernet")
+
+
+@dataclass
+class _YieldingFabric(_Fabric):
+    """Yields like real I/O does, errors on the ports named, and counts what runs at once."""
+
+    bad_ports: set[str] = field(default_factory=set)
+    gate: asyncio.Event | None = None
+    lookups_in_flight: int = 0
+    most_lookups: int = 0
+    ports_in_flight: int = 0
+    most_ports: int = 0
+
+    async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+        self.lookups_in_flight += 1
+        self.most_lookups = max(self.most_lookups, self.lookups_in_flight)
+        if self.gate is not None:
+            await self.gate.wait()
+        await asyncio.sleep(0)
+        self.lookups_in_flight -= 1
+        return await _Fabric.leaf_port(self, fabric, mac)
+
+    async def interface_info(self, fabric: str, leaf_dn: str, interface: str) -> InterfaceInfo:
+        self.ports_in_flight += 1
+        self.most_ports = max(self.most_ports, self.ports_in_flight)
+        await asyncio.sleep(0.001)
+        self.ports_in_flight -= 1
+        return _ERROR_INFO if interface in self.bad_ports else self.info
+
+
+def _fleet(*macs: str) -> tuple[_Repo, _Reader]:
+    docs = [_doc(f"dell-{i:02}", host=f"10.0.1.{i}") for i in range(len(macs))]
+    readings = {f"10.0.1.{i}": SwitchReading(_conns(mac)) for i, mac in enumerate(macs)}
+    return _Repo(docs), _Reader(readings)
+
+
+def _fresh_cache(**ports: str) -> _Cache:
+    now = datetime.now(UTC).isoformat()
+    return _Cache(macs={f"Fabric-A|{mac}": ("Leaf-101", port, now) for mac, port in ports.items()})
+
+
+async def test_two_servers_sharing_a_moved_mac_are_both_written_correctly() -> None:
+    repo, reader = _fleet(_MAC_A, _MAC_A)
+    fabric = _YieldingFabric({_MAC_A: _resolved("Leaf-205", "1/7")}, bad_ports={"36"})
+    service, *_ = _service(repo, reader, fabric, _fresh_cache(**{_MAC_A: "1/36"}))
+
+    await service.run()
+
+    nics = [doc["aci"]["nics"][0] for doc in repo.docs]
+    assert [(n["leaf"], n["status"]) for n in nics] == [("Leaf-205", "ok")] * 2
+    assert fabric.looked_up == [_MAC_A]
+    assert len(repo.writes) == 2
+
+
+async def test_a_healthy_cached_server_is_not_held_up_by_another_ones_relookup() -> None:
+    repo, reader = _fleet(_MAC_A, _MAC_B)
+    gate = asyncio.Event()
+    fabric = _YieldingFabric({_MAC_A: _resolved("Leaf-205", "1/7")}, bad_ports={"36"}, gate=gate)
+    service, *_ = _service(repo, reader, fabric, _fresh_cache(**{_MAC_A: "1/36", _MAC_B: "1/2"}))
+
+    run = asyncio.create_task(service.run())
+    for _ in range(200):
+        await asyncio.sleep(0.001)
+        if repo.writes:
+            break
+    written_while_blocked = [server_id for server_id, _ in repo.writes]
+    gate.set()
+    await run
+
+    assert written_while_blocked == ["srv_dell-01"]
+    assert len(repo.writes) == 2
+
+
+async def test_at_most_one_lookup_and_four_cached_servers_run_at_once() -> None:
+    macs = [f"8c:44:a5:c1:af:{i:02x}" for i in range(24)]
+    repo, reader = _fleet(*macs)
+    cache = _fresh_cache(**{mac: f"1/{i}" for i, mac in enumerate(macs[:12])})
+    bad = {str(i) for i in range(3)}
+    fabric = _YieldingFabric({mac: _resolved("Leaf-205", f"1/{40}") for mac in macs}, bad_ports=bad)
+    service, *_ = _service(repo, reader, fabric, cache)
+
+    summary = await service.run()
+
+    assert fabric.most_lookups == 1
+    assert fabric.most_ports <= 4
+    assert summary.written == 24
+
+
+async def test_credentials_are_reloaded_before_a_recheck_lookup() -> None:
+    reloads: list[int] = []
+    seen_at_lookup: list[int] = []
+
+    async def reload() -> None:
+        reloads.append(1)
+
+    @dataclass
+    class _Spy(_Fabric):
+        async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+            seen_at_lookup.append(len(reloads))
+            return await _Fabric.leaf_port(self, fabric, mac)
+
+    service = AciMappingService(
+        repo=_Repo([_doc("dell-01")]),
+        cache=_cached_mac("Leaf-101", "1/36", _OLD),
+        fabric=_Spy({_MAC_A: _resolved("Leaf-205", "1/7")}),
+        reader=_Reader({"10.0.0.1": SwitchReading(_conns(_MAC_A))}),
+        audit=_Audit(),
+        config=AciConfig(site_fabric={"sitea": "Fabric-A"}),
+        reload=reload,
+    )
+
+    await service.run()
+
+    # One reload as the server was processed, one more for the re-check lookup itself.
+    assert seen_at_lookup == [2]
+
+
+async def test_a_malformed_stored_aci_fails_only_its_own_server() -> None:
+    repo, reader = _fleet(_MAC_A, _MAC_A)
+    repo.docs[0]["aci"] = {"nics": "not a list"}
+    service, *_ = _service(repo, reader, _Fabric({_MAC_A: _resolved()}))
+
+    summary = await service.run()
+
+    assert [server_id for server_id, _ in repo.writes] == ["srv_dell-01"]
+    assert any(line.startswith("[write] dell-00") for line in summary.errors)
+
+
+async def test_an_early_write_never_loses_the_details_a_later_write_needs() -> None:
+    stored = ServerAci(
+        observed_at="2026-11-30T00:00:00Z",
+        fabric="Fabric-A",
+        nics=[
+            AciNic(
+                nic_fqdd="NIC.Integrated.1-1-1",
+                switch_port_mac=_MAC_A,
+                leaf="Leaf-101",
+                port="1/36",
+                speed="100G",
+            )
+        ],
+    ).model_dump(mode="json")
+    repo = _Repo([_doc("dell-01", aci=stored)])
+    reader = _Reader({"10.0.0.1": SwitchReading(_conns(_MAC_A))})
+
+    @dataclass
+    class _NewPortFails(_Fabric):
+        async def interface_info(self, fabric: str, leaf_dn: str, interface: str) -> InterfaceInfo:
+            if interface == "36":
+                return InterfaceInfo(InterfaceKind.FAILED, {}, "timeout")
+            return self.info
+
+    cache = _cached_mac("Leaf-205", "1/7", _OLD)
+    service, *_ = _service(repo, reader, _NewPortFails({_MAC_A: _resolved("Leaf-101")}), cache)
+
+    await service.run()
+
+    nic = repo.docs[0]["aci"]["nics"][0]
+    assert (nic["leaf"], nic["speed"]) == ("Leaf-101", "100G")
+
+
+async def test_a_conflict_on_the_second_write_keeps_the_first_one_counted() -> None:
+    @dataclass
+    class _SecondWriteConflicts(_Repo):
+        async def set_aci(
+            self, server_id: str, aci: dict[str, Any], *, expected_revision: int
+        ) -> bool:
+            if self.writes:
+                return False
+            return await _Repo.set_aci(self, server_id, aci, expected_revision=expected_revision)
+
+    repo = _SecondWriteConflicts([_doc("dell-01")])
+    reader = _Reader({"10.0.0.1": SwitchReading(_conns(_MAC_A))})
+    fabric = _Fabric({_MAC_A: _resolved("Leaf-205", "1/7")})
+    service, *_ = _service(repo, reader, fabric, _cached_mac("Leaf-101", "1/36", _OLD))
+
+    summary = await service.run()
+
+    assert (summary.written, summary.conflicts) == (1, 1)
+
+
+async def test_a_recheck_that_raises_never_stops_the_rechecks_after_it() -> None:
+    repo, reader = _fleet(_MAC_A, _MAC_B)
+    cache = _Cache(macs={f"Fabric-A|{mac}": ("Leaf-101", "1/36", _OLD) for mac in (_MAC_A, _MAC_B)})
+
+    @dataclass
+    class _Raising(_Fabric):
+        async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+            if mac == _MAC_A:
+                raise RuntimeError("boom")
+            return await _Fabric.leaf_port(self, fabric, mac)
+
+    service, *_ = _service(repo, reader, _Raising({_MAC_B: _resolved("Leaf-205", "1/7")}), cache)
+
+    summary = await service.run()
+
+    assert repo.docs[1]["aci"]["nics"][0]["leaf"] == "Leaf-205"
+    assert any(line.startswith("[mac]") for line in summary.errors)

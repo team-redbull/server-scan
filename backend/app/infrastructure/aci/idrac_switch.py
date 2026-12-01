@@ -23,7 +23,7 @@ class IdracSwitchReader:
     def __init__(
         self,
         *,
-        credential: RedfishCredential,
+        credential: RedfishCredential | Callable[[], RedfishCredential],
         port: int,
         verify_tls: bool,
         ca_bundle: str | None,
@@ -36,7 +36,8 @@ class IdracSwitchReader:
         Bind the reader to the iDRAC login and TLS settings. No I/O happens here.
 
         Args:
-            credential (RedfishCredential): The ACI job's iDRAC account.
+            credential (RedfishCredential | Callable[[], RedfishCredential]): The ACI job's iDRAC
+                account, or where to get the current one before each read.
             port (int): HTTPS port every iDRAC answers on.
             verify_tls (bool): Verify the iDRAC certificate.
             ca_bundle (str | None): PEM bundle trusted in addition to the system store.
@@ -64,10 +65,12 @@ class IdracSwitchReader:
         Returns:
             SwitchReading: The connections, or the error.
         """
+        source = self._credential
+        credential = source if isinstance(source, RedfishCredential) else source()
         target = RedfishTarget(
             host=host,
             port=self._port,
-            credential=self._credential,
+            credential=credential,
             verify_tls=self._verify_tls,
             verify_tls_reason=None if self._verify_tls else "INVENTORY_ACI_IDRAC_VERIFY_TLS is off",
             ca_bundle=self._ca_bundle,

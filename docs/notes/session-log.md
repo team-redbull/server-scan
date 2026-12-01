@@ -8,6 +8,17 @@ is the narrative a session reads to pick up where the last one stopped.
 
 ---
 
+**2026-11-30 — the ACI job moved to the `server-scan` chart (ADR-0073 update).**
+
+CronJob `<release>-aci-map`, values `aci.*` (was `collectors.aci` in `server-scan-collectors`): the collectors chart is
+only for what collects servers (operator). It has its own required iDRAC login, `aci.idracUsername`/`idracPassword`
+(`INVENTORY_ACI_IDRAC_*`), with no OpenManage fallback (operator). Pushed straight to `main` at the operator's request.
+
+**Open:** BCS is unverified live (the first real run is its field pass; watch `aci.bcs_rate_limited`).
+`aci.siteFabricMap` must be filled before enabling. **Next, agreed with the operator:** a live Dell recheck on refresh
+and `/servers/available` (iDRAC plus `/interface_info` only, never `/leaf_port_by_mac`) and a CRITICAL health policy
+for a `HOSTED_CLUSTER` server with any linked NIC in `access` mode (supersedes ADR-0073's "no per-server refresh").
+
 **2026-11-30 — ACI leaf-port map for Dell servers (ADR-0073).**
 
 **Branch `feat/aci-leaf-mapping`.** New weekly job `tools.collect_aci` (collectors chart `collectors.aci`, off by default,

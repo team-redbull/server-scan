@@ -177,6 +177,8 @@ class Settings(BaseSettings):
     aci_site_fabric_map: str = ""
     aci_exclude_servers: str = ""
     aci_mac_fixups: str = ""
+    # A mounted Secret directory, re-read while the job runs; its files win over the variables.
+    aci_credentials_dir: str = ""
     aci_idrac_username: str = ""
     aci_idrac_password: SecretStr = SecretStr("")
     aci_idrac_port: int = 443

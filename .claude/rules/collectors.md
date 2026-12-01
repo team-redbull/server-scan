@@ -230,7 +230,9 @@ the global and filter on the override, silently.
   one digit is tried with `0` appended first, then as reported (never left-padded to `08`); one that lost its last byte needs `INVENTORY_ACI_MAC_FIXUPS`. BCS token
   expiry is a body containing `Error decoding token` (or a 401), not a fixed status; `/leaf_port_by_mac` is limited
   per account (10/min, 50/h), so never call it outside the paced client, and never cache a miss or a skip.
-  One server never aborts the run (reader, build, write are each contained), a CAS conflict rebuilds over the fresh
+  Each server is written as resolved: the 4-at-once cached phase must never call `leaf_port` (no lock guards
+  it; a port error defers the server to a one-at-a-time phase). Credentials are re-read from mounted files mid-run; a
+  BCS login goes through the account's lock and cooldown (a rejection disables), never a bare retry. One server never aborts the run (reader, build, write are each contained), a CAS conflict rebuilds over the fresh
   `aci`, an iDRAC body with no `Members` is a failed read, and a BCS body is never stored (fixed sentences only).
   A linked NIC's cached MAC is verified after `macCacheDays` (spread by `mac_is_due`) or when its port errors; a skipped
   verification keeps the cached answer, a miss deletes it. The interface cache must live less than the schedule.

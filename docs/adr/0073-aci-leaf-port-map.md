@@ -32,7 +32,7 @@ exercised against the real BCS by this repo**: the client is built from the brie
   (`ok|link_down|unresolved|interface_error`) and `error`.
 - **Written like the warranty sync (ADR-0070):** a revision CAS (`MongoServerRepository.set_aci`, 3 attempts, then
   counted as a conflict and retried next week), and only when the content changed: everything but `observed_at` is
-  compared, so `observed_at` is when the content last changed. One `ACI_CHANGED` audit event per written server
+  compared, so `observed_at` is when the content last changed. One `ACI_CHANGED` audit event per write
   (actor SYSTEM `aci`; data `fabric`, `first_scan`, `nics_before`/`nics_after`, `leaves_before`/`leaves_after`,
   `changed_nics` capped at 20).
 - **`IngestService` carries `aci` forward** beside `openshift`, so every collector run, "Fetch now"
@@ -80,8 +80,7 @@ exercised against the real BCS by this repo**: the client is built from the brie
   configuration is incomplete or malformed, including a non-`https` BCS URL or an unreadable CA file (the message
   names the variable).
 - **Logging, so a run can be followed from `oc logs`** (structlog, every event prefixed `aci.`): `config_loaded`
-  (no secrets), `run_started`, one line per phase (`phase_selected`, `phase_idrac_done`, `phase_macs_done`,
-  `phase_interfaces_done`, `phase_writes_done`, each with counts and seconds), `mac_lookup_progress` every 25
+  (no secrets), `run_started`, one line per phase with counts and seconds (names in the 2026-12-01 update), `mac_lookup_progress` every 25
   never-seen lookups (done, total, ETA, budget left), `mac_reverify_planned`/`_progress`/`_stopped`,
   `mac_cache_changed` (old and new leaf and port), `mac_cache_purged`, `bcs_rate_limited`, `server_written` with the change summary, and
   `run_completed` with every count and `errors_by_kind`. An unmapped site, a failed iDRAC read and a failed write
@@ -130,8 +129,9 @@ From the operator's brief (the ~750-server run) unless marked otherwise; `app.do
   429 to a 90 s ceiling, plus a 70 s cooldown after a 429, which also rotates to the next ready account. When every
   account answers 429 the lookup is skipped (never cached) and retried next week. More accounts
   (`INVENTORY_ACI_BCS_ACCOUNTS`) are the only way to go faster. `/interface_info` is not limited (4 at once).
-- **Login answers `{"answer": "<jwt>"}`; a rejected one answers `{"answer": "false"}`**, which disables that account
-  for the rest of the run. A 5xx, a timeout or a non-object body does not: the account is tried again later.
+- **Login answers `{"answer": "<jwt>"}`; a rejected one answers `{"answer": "false"}`**, or a 401/403, which disables that account
+  until its password is changed. A 5xx, a 429, a timeout or an unexpected body does not at once: the account waits 70 s
+  before the next login, and three unexpected answers in a row disable it too (2026-12-01 update).
 - **An expired token is a 401 whose body says `Error decoding token`**: the client recognises the body whatever the
   status (except a 429, which is always a rate limit), also treats any 401 as expiry, and logs in again once. A token
   still refused after that is a skipped lookup or a failed `interface_info`, never a miss or a port error, so it
@@ -195,3 +195,51 @@ to the platform repo. The iDRAC login is now the job's own and required, `aci.id
 (`INVENTORY_ACI_IDRAC_*`, with `_PORT` and `_VERIFY_TLS`): no fallback to the OpenManage login (operator, which
 replaces the earlier "reuse the OpenManage collector's credentials"). It sits with the BCS accounts in
 `<release>-aci-credentials`, mounted by this CronJob only. The Python module keeps its name.
+
+## Update 2026-12-01: written server by server, and credentials re-read while running
+
+**Writes.** The job first ran in fleet-wide phases and wrote only after the last lookup, so a cold run showed nothing
+for hours and a killed pod saved no server (operator). Now, after every iDRAC is read:
+
+1. servers whose MACs are all cached are read and written, 4 at once. This phase never calls the rate-limited lookup;
+2. servers with a never-seen MAC are taken one at a time: look up, read their ports, write. New MACs come first;
+3. a server with a cached MAC whose port answers with an error (left unwritten by 1 and 2) is taken one at a time:
+   look the MAC up again, then write;
+4. cache entries due for re-checking are looked up one by one, and a server whose answer changed is written again at
+   once (counted once; each write is its own `ACI_CHANGED`).
+
+Every rate-limited lookup therefore happens in a one-at-a-time phase, so account pacing needs no lock and no healthy
+server waits behind a slow lookup. Each port is read once per run. The lookup budget, the caches, CAS and per-server
+containment are unchanged, and so is the number of BCS lookups. Phase events are `phase_selected`, `phase_idrac_done`,
+`phase_planned`, `phase_cached_servers_done`, `phase_lookup_servers_done`, `phase_port_errors_done` and
+`phase_rechecks_done` (replacing `phase_macs_done`, `phase_interfaces_done`, `phase_writes_done`), and
+`mac_lookup_progress` also says `servers_written`.
+
+**Credentials.** Environment variables are fixed when a pod starts, but the files of a mounted Secret are updated
+inside a running pod (Kubernetes documentation, "Secrets": mounted Secrets are updated automatically, `subPath`
+mounts are not), typically within a minute or two. The CronJob mounts `<release>-aci-credentials` (and, with
+`aci.existingSecret`, that Secret's BCS key) as a projected volume at `INVENTORY_ACI_CREDENTIALS_DIR`, without
+`subPath` and no longer as `envFrom`. The BCS accounts are re-read before each server and each lookup, the iDRAC
+login before each iDRAC read. An added user or changed password is logged in at once (a changed password clears a
+rejection); a removed user is dropped; unchanged users keep their pacing; a malformed or empty value keeps the
+current one. A BCS login runs once at a time per account, so a wrong password is not sent several times at once; a
+401/403 or `"false"` disables the account until its password changes, any other failure waits 70 s, and three
+unexpected non-429, below-500 answers in a row disable it. A mounted value is used byte for byte, as the environment
+variable was. A password change keeps the account's pacing. Every
+failed BCS login is ERROR (`bcs_login_rejected`, `bcs_login_failed`), `bcs_accounts` lists the
+failing users, and `bcs_logins_failed` repeats them at the end of the run.
+
+With `aci.existingSecret` only its `INVENTORY_ACI_BCS_ACCOUNTS` key is read (other keys, once environment variables,
+are now ignored); the volume source is `optional`, so a missing Secret or key still ends in the job's exit 2.
+
+Limits: a password containing `,` or `:` needs the JSON list, or part of it is read, and logged, as another user name;
+more users help only if BCS limits per user (never verified live); a MAC skipped before the change waits for
+the next run, as does an iDRAC already read with a wrong password; if no user can log in at start the job still exits
+1; if every user is rejected mid-run the remaining lookups are skipped at once, usually before anyone can fix it.
+
+**Details that survived a reuse or a second write.** A server written twice in one run merges against what it held when
+the run started, so a failed port read on the second write keeps the original details. `written` counts a server once
+even if a later rewrite of it conflicts.
+
+**Found in review, outside this job:** `httpcore`'s DEBUG trace prints response headers, so any Redfish run at
+`logLevel: DEBUG` logged session `X-Auth-Token`s. `configure_logging` now pins that logger to INFO.

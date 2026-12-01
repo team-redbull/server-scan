@@ -683,12 +683,16 @@ aci:
   jobTtlSeconds: 604800
   # Required. Must be https://: the job refuses http (exit 2).
   bcsUrl: ""
+  # The BCS accounts and the iDRAC login are mounted as files and re-read while the job runs: change
+  # them here and sync, and a running job picks them up within a couple of minutes, no restart (the
+  # iDRAC login only matters while the job is still reading iDRACs, its first phase).
   # Required unless existingSecret. Rendered into its own Secret
   # <release>-aci-credentials, mounted only by this CronJob (never the API pod).
   # Either `user1:pass1,user2:pass2` or a JSON list `[{"u":"user1","p":"pass1"}]`;
   # more accounts, more lookups per hour.
   bcsAccounts: ""
-  # A Secret you provide with the key INVENTORY_ACI_BCS_ACCOUNTS, instead of bcsAccounts.
+  # A Secret you provide with the key INVENTORY_ACI_BCS_ACCOUNTS, instead of bcsAccounts. Only that
+  # key is read from it; any other key is ignored.
   existingSecret: ""
   # Required: this job's own iDRAC login (read-only is enough). No other login is ever used.
   idracUsername: ""
@@ -722,7 +726,7 @@ aci:
   # entries expire spread over the last quarter). A port that errors is re-looked up at once.
   macCacheDays: 90
   # Counted from the start of the run; keep at least an hour below
-  # activeDeadlineSeconds for the interface lookups and writes (the render fails otherwise).
+  # activeDeadlineSeconds so the remaining servers are still written (the render fails otherwise).
   lookupBudgetSeconds: 36000
   # This job's log level, over config.logLevel. DEBUG adds one line per iDRAC read, MAC
   # lookup and BCS request (`oc logs job/<name> | grep aci.`); empty = config.logLevel.

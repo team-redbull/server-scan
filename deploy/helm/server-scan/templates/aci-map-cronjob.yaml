@@ -11,7 +11,7 @@
 {{- $deadline := ternary $aci.activeDeadlineSeconds 43200 (hasKey $aci "activeDeadlineSeconds") | int }}
 {{- $budget := ternary $aci.lookupBudgetSeconds 36000 (hasKey $aci "lookupBudgetSeconds") | int }}
 {{- if gt $budget (sub $deadline 3600) }}
-{{- fail (printf "aci.lookupBudgetSeconds (%d) must be at most activeDeadlineSeconds - 3600 (%d): it counts from the start of the run, and the interface lookups and writes run after it." $budget (sub $deadline 3600)) }}
+{{- fail (printf "aci.lookupBudgetSeconds (%d) must be at most activeDeadlineSeconds - 3600 (%d): it counts from the start of the run, and the remaining servers are written after it." $budget (sub $deadline 3600)) }}
 {{- end }}
 {{- $fabrics := $aci.siteFabricMap | default dict }}
 {{- $pairs := list }}
@@ -67,6 +67,9 @@ spec:
                 - name: INVENTORY_LOG_LEVEL
                   value: {{ $aci.logLevel | quote }}
                 {{- end }}
+                # The Secrets below, as files: Kubernetes updates them in a running pod.
+                - name: INVENTORY_ACI_CREDENTIALS_DIR
+                  value: /etc/aci-credentials
                 - name: INVENTORY_ACI_BCS_URL
                   value: {{ $aci.bcsUrl | quote }}
                 - name: INVENTORY_ACI_BCS_VERIFY_TLS
@@ -101,16 +104,13 @@ spec:
               envFrom:
                 - configMapRef:
                     name: {{ .Release.Name }}-api-config
-                {{- with $aci.existingSecret }}
-                - secretRef:
-                    name: {{ . }}
-                {{- end }}
-                - secretRef:
-                    name: {{ .Release.Name }}-aci-credentials
               resources:
                 {{- toYaml $res | nindent 16 }}
-              {{- if or $caCM $idracCM }}
               volumeMounts:
+                # No subPath: a subPath mount is never updated.
+                - name: aci-credentials
+                  mountPath: /etc/aci-credentials
+                  readOnly: true
                 {{- if $caCM }}
                 - name: aci-bcs-ca
                   mountPath: /etc/aci-bcs-ca
@@ -121,7 +121,6 @@ spec:
                   mountPath: /etc/aci-idrac-ca
                   readOnly: true
                 {{- end }}
-              {{- end }}
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
@@ -130,8 +129,29 @@ spec:
                 runAsNonRoot: true
                 seccompProfile:
                   type: RuntimeDefault
-          {{- if or $caCM $idracCM }}
           volumes:
+            - name: aci-credentials
+              projected:
+                sources:
+                  {{- with $aci.existingSecret }}
+                  - secret:
+                      name: {{ . }}
+                      # A missing Secret or key must reach the job's exit 2, not hang the mount.
+                      optional: true
+                      items:
+                        - key: INVENTORY_ACI_BCS_ACCOUNTS
+                          path: INVENTORY_ACI_BCS_ACCOUNTS
+                  {{- end }}
+                  - secret:
+                      name: {{ .Release.Name }}-aci-credentials
+                      {{- if $aci.existingSecret }}
+                      # A stale accounts key here must not shadow the one in your own Secret.
+                      items:
+                        - key: INVENTORY_ACI_IDRAC_USERNAME
+                          path: INVENTORY_ACI_IDRAC_USERNAME
+                        - key: INVENTORY_ACI_IDRAC_PASSWORD
+                          path: INVENTORY_ACI_IDRAC_PASSWORD
+                      {{- end }}
             {{- if $caCM }}
             - name: aci-bcs-ca
               configMap:
@@ -142,5 +162,4 @@ spec:
               configMap:
                 name: {{ $idracCM }}
             {{- end }}
-          {{- end }}
 {{- end }}

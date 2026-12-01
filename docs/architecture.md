@@ -2045,7 +2045,11 @@ as it returns; no new chunk starts after `runBudgetSeconds`. The job never build
 ## ACI leaf-port map (ADR-0073)
 
 `tools.collect_aci` (server-scan chart CronJob `aci-map`, weekly, off by default) is a job, not a collector: no
-provider, no `IngestService`. `AciMappingService` (`app.application.services.aci_mapping`) takes every Dell
+provider, no `IngestService`. Every iDRAC is read first. Each server is then written as soon as
+it is resolved: fully cached ones first (4 at once), then one at a time those with new MACs, those with a cached port
+that errors, and the due cache re-checks, so a long run shows results as it goes. The BCS
+accounts and iDRAC login are re-read from `INVENTORY_ACI_CREDENTIALS_DIR` while it runs
+(`app.infrastructure.aci.credentials`). `AciMappingService` (`app.application.services.aci_mapping`) takes every Dell
 (`MongoServerRepository.aci_targets`) minus `INVENTORY_ACI_EXCLUDE_SERVERS`, maps its site to a fabric through
 `INVENTORY_ACI_SITE_FABRIC_MAP` only (unmapped = logged, skipped), reads each iDRAC's `DellSwitchConnections` with the
 job's own iDRAC login (`app.infrastructure.aci.idrac_switch`, `INVENTORY_ACI_IDRAC_CONCURRENCY` at once), repairs
