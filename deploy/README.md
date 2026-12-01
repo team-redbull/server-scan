@@ -678,6 +678,13 @@ API and writes an `aci` section onto the server. Every write of a server's `aci`
   scan can therefore stay active until the lookup budget is spent ("Run job" answers 409 meanwhile). What is left then
   is looked up by the next run. Each lookup opens a new connection (the BCS limit is counted per pod); a 500 or a
   timeout is retried once after 10 s.
+- **Newer iDRACs.** Where `DellSwitchConnections` answers 404 and the newer path names no NIC's switch port, the job
+  asks BCS `/mac_location` for each NIC's own MAC (same rate limit, not cached). Only an installed server is learned;
+  others read "MAC not learned".
+- **Critical when not trunk.** A Dell hosted-cluster server with a NIC port in access mode turns CRITICAL.
+  **Upgrade the collectors release first, then `server-scan`:** an older collector fails to ingest every Dell server
+  once the new policy exists. To roll back, disable it: `db.health_policies.updateOne({policy_key:
+  "network.not_trunk"}, {$set: {enabled: false}})`.
 - **Upgrading from 7.4.0.** Port details are no longer cached. Once the new version runs and no old `aci-map` Job is
   active, drop the old collection: `db.getSiblingDB("server-scan").aci_interface_cache.drop()` (your database name).
   Keep `aci_mac_cache`.

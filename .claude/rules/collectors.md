@@ -226,7 +226,7 @@ the global and filter on the override, silently.
   **`INVENTORY_KUBEVIRT_CLUSTER_NAME` is required** (it is the manager id, ADR-0060); `get_one` on
   another facade's VM raises `NotThisManagersServerError` (`skipped_foreign`), never a 404.
 - **The ACI job (`tools.collect_aci`) is not a provider** (ADR-0073): never route it through `IngestService`; it writes
-  only `Server.aci` (`set_aci`, revision CAS, skip unchanged) and ingest carries that forward. A MAC whose last group is
+  `Server.aci` (`set_aci`, revision CAS, skip unchanged), which ingest carries forward, then only what derives from it (search tokens, health). A MAC whose last group is
   one digit is tried with `0` appended first, then as reported (never left-padded to `08`); one that lost its last byte needs `INVENTORY_ACI_MAC_FIXUPS`. BCS token
   expiry is a body containing `Error decoding token` (or a 401), not a fixed status; `/leaf_port_by_mac` is limited
   per account (10/min, 50/h), so never call it outside the paced client, and never cache a miss or a skip.
@@ -237,7 +237,8 @@ the global and filter on the override, silently.
   `aci`, an iDRAC body with no `Members` is a failed read, and a BCS body is never stored (fixed sentences only).
   A linked NIC's cached MAC is verified after `macCacheDays` (spread by `mac_is_due`) or when its port errors; a skipped
   verification keeps the cached answer, a miss deletes it. Port details are never cached. Send `interface_info` the port whole (`1/5`); each lookup uses a new connection with
-  no cookies and a 36 s per-account gap (the limit is per BCS pod); a 5xx or timeout is retried once.
+  no cookies and a 36 s per-account gap (the limit is per BCS pod); a 5xx or timeout is retried once. A 404 on `DellSwitchConnections` means the newer path,
+  usually empty: then the NICs' own MACs and `/mac_location` (uncached; `mac_not_learned` is normal, never an error).
 
 ## The research bar for any vendor work
 

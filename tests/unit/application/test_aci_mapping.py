@@ -16,9 +16,12 @@ from app.application.services.aci_mapping import (
     AciMappingService,
     AciRunSummary,
 )
-from app.domain.enums import Vendor
+from app.application.services.health_policy_service import HealthPolicyService
+from app.domain.enums import HealthSeverity, InstallationType, LinkState, Vendor
 from app.domain.models.aci import AciNic, AciNicStatus, ServerAci
 from app.domain.models.audit_event import Actor, EventType
+from app.domain.models.health_policy import HealthPolicy
+from app.domain.models.network import NetworkInterface
 from app.domain.models.server import Identity, Server
 from app.domain.services.aci import (
     UNREAD,
@@ -29,6 +32,9 @@ from app.domain.services.aci import (
     SwitchConnection,
     SwitchReading,
 )
+from app.domain.services.health.evaluate import HealthState
+from app.domain.services.health.health_policy_defaults import default_system_policies
+from app.domain.services.health.metrics import build_default_registry
 from app.infrastructure.aci.bcs_client import BcsClient
 
 _INFO = {"speed": "25G", "aep": "AEP_FabricA", "policy": "VPC_1", "static_ports": []}
@@ -81,6 +87,13 @@ class _Repo:
         self.writes.append((server_id, aci))
         return True
 
+    async def upsert_with_revision_check(self, server: Server, *, expected_revision: int) -> Server:
+        doc = next(d for d in self.docs if d["_id"] == server.id)
+        assert doc["revision"] == expected_revision
+        doc["revision"] = server.revision
+        doc["health"] = server.health
+        return server
+
     async def get_by_id(self, server_id: str) -> Server | None:
         doc = next((d for d in self.docs if d["_id"] == server_id), None)
         if doc is None:
@@ -117,6 +130,12 @@ class _Fabric:
     info: InterfaceInfo = field(default_factory=lambda: InterfaceInfo(InterfaceKind.OK, _INFO))
     looked_up: list[str] = field(default_factory=list)
     interface_calls: int = 0
+    locations: dict[str, LeafPort] = field(default_factory=dict)
+    located: list[str] = field(default_factory=list)
+
+    async def mac_location(self, fabric: str, mac: str, not_after: float = 0.0) -> LeafPort:
+        self.located.append(mac)
+        return self.locations.get(mac, LeafPort(LookupKind.MISS, detail="mac not found in fabric"))
 
     async def leaf_port(self, fabric: str, mac: str, not_after: float = 0.0) -> LeafPort:
         self.looked_up.append(mac)
@@ -1078,3 +1097,140 @@ async def test_a_slow_reload_during_a_pause_never_sends_a_lookup_past_the_budget
 
     assert fabric.looked_up == [_MAC_A]
     assert summary.mac_skipped == 1
+
+
+_OWN_A, _OWN_B = "d4:04:e6:00:00:0a", "d4:04:e6:00:00:0b"
+
+
+def _own(*macs: str, down: tuple[str, ...] = ()) -> list[SwitchConnection]:
+    return [
+        SwitchConnection(
+            fqdd=f"NIC.Slot.{i + 1}-1-1",
+            switch_mac="",
+            switch_port=None,
+            stale=m in down,
+            server_mac=m,
+        )
+        for i, m in enumerate(macs)
+    ]
+
+
+async def test_a_server_with_no_switch_view_is_found_by_its_own_macs() -> None:
+    repo = _Repo([_doc("dell-01")])
+    reader = _Reader({"10.0.0.1": SwitchReading(_own(_OWN_A, _OWN_B))})
+    vpc = LeafPort(LookupKind.RESOLVED, leaf="Leaf-1109", vpc="VPC_To_Leaves_1109_1110_08")
+    fabric = _Fabric(locations={_OWN_A: _resolved("Leaf-1163", "1/43"), _OWN_B: vpc})
+    service, _, cache, _ = _service(repo, reader, fabric)
+
+    summary = await service.run()
+
+    first, second = ServerAci.model_validate(repo.docs[0]["aci"]).nics
+    assert (first.status, first.leaf, first.port, first.mode) == (
+        "ok",
+        "Leaf-1163",
+        "1/43",
+        "trunk",
+    )
+    assert (first.server_mac, first.switch_port_mac) == (_OWN_A, None)
+    assert (second.status, second.leaf, second.port) == ("vpc_dual_homed", "Leaf-1109", None)
+    assert second.vpc_policy == "VPC_To_Leaves_1109_1110_08"
+    assert fabric.looked_up == [] and cache.macs == {}
+    assert fabric.interface_calls == 1
+    assert summary.errors == []
+
+
+async def test_a_mac_not_learned_is_not_an_error_and_keeps_the_last_known_port() -> None:
+    repo = _Repo([_doc("dell-01")])
+    reader = _Reader({"10.0.0.1": SwitchReading(_own(_OWN_A, _OWN_B))})
+    fabric = _Fabric(locations={_OWN_A: _resolved("Leaf-1163", "1/43")})
+    service, *_ = _service(repo, reader, fabric)
+    await service.run()
+    fabric.locations = {}
+
+    service, *_ = _service(repo, reader, fabric)
+    summary = await service.run()
+
+    first, second = ServerAci.model_validate(repo.docs[0]["aci"]).nics
+    assert (first.status, first.leaf, first.mode, first.stale) == (
+        "mac_not_learned",
+        "Leaf-1163",
+        "trunk",
+        True,
+    )
+    assert (second.status, second.leaf, second.error) == ("mac_not_learned", None, None)
+    assert summary.mac_not_learned == 2 and summary.errors == []
+
+
+async def test_an_unused_down_port_is_left_out_and_never_asked_about() -> None:
+    repo = _Repo([_doc("dell-01")])
+    reader = _Reader({"10.0.0.1": SwitchReading(_own(_OWN_A, _OWN_B, down=(_OWN_B,)))})
+    fabric = _Fabric(locations={_OWN_A: _resolved()})
+    service, *_ = _service(repo, reader, fabric)
+
+    await service.run()
+
+    assert [n.server_mac for n in ServerAci.model_validate(repo.docs[0]["aci"]).nics] == [_OWN_A]
+    assert fabric.located == [_OWN_A]
+
+
+async def test_a_skipped_location_lookup_keeps_what_is_stored() -> None:
+    repo = _Repo([_doc("dell-01")])
+    reader = _Reader({"10.0.0.1": SwitchReading(_own(_OWN_A))})
+    fabric = _Fabric(locations={_OWN_A: _resolved()})
+    service, *_ = _service(repo, reader, fabric)
+    await service.run()
+    stored = repo.docs[0]["aci"]
+    fabric.locations = {_OWN_A: LeafPort(LookupKind.SKIPPED, detail="BCS request failed")}
+
+    service, *_ = _service(repo, reader, fabric)
+    summary = await service.run()
+
+    assert repo.docs[0]["aci"] == stored
+    assert summary.unchanged == 1 and summary.mac_skipped == 1
+
+
+class _Judge:
+    def __init__(self) -> None:
+        self.service = HealthPolicyService(
+            policy_repo=None,  # ty: ignore[invalid-argument-type]
+            registry=build_default_registry(),
+        )
+
+    async def load_policies(self) -> list[HealthPolicy]:
+        return [p for p in default_system_policies() if p.policy_key == "network.not_trunk"]
+
+    def evaluate_with_policies(self, server: Server, policies: list[HealthPolicy]) -> HealthState:
+        return self.service.evaluate_with_policies(server, policies)
+
+
+async def test_a_written_server_has_its_health_judged_again() -> None:
+    class _Hosted(_Repo):
+        async def get_by_id(self, server_id: str) -> Server | None:
+            server = await super().get_by_id(server_id)
+            assert server is not None
+            server.classification.installation_type = InstallationType.HOSTED_CLUSTER
+            server.network.interfaces = [NetworkInterface(name="NIC.1", link_state=LinkState.UP)]
+            if "health" in self.docs[0]:
+                server.health = self.docs[0]["health"]
+            return server
+
+    repo = _Hosted([_doc("dell-01")])
+    reader = _Reader({"10.0.0.1": SwitchReading(_conns(_MAC_A))})
+    access = InterfaceInfo(InterfaceKind.OK, {**_INFO, "aep": "AEP_ACCESS_NoVMM"})
+    audit = _Audit()
+    service = AciMappingService(
+        repo=repo,
+        cache=_Cache(),
+        fabric=_Fabric({_MAC_A: _resolved()}, info=access),
+        reader=reader,
+        audit=audit,
+        config=AciConfig(site_fabric={"sitea": "Fabric-A"}),
+        health=_Judge(),
+    )
+
+    await service.run()
+
+    health = repo.docs[0]["health"]
+    assert health.overall is HealthSeverity.CRITICAL
+    assert health.reasons[0].message == "server ports are not in trunk: NIC.Integrated.1-1-1"
+    assert [e["type"] for e in audit.events] == [EventType.ACI_CHANGED, EventType.HEALTH_CHANGED]

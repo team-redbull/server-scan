@@ -304,7 +304,10 @@ long form of each entry is in the 2026-09-13 archive.
   skipped when unchanged; `IngestService` carries it forward and "Fetch now"/`/servers/available` never re-read it (the BCS
   lookup is rate-limited per account). A server's fabric comes only from `INVENTORY_ACI_SITE_FABRIC_MAP`; unmapped = skipped.
   The MAC cache is re-verified by age (90 d, spread) and on a port error. Port details are never cached; the `interface` argument is the port whole (`1/5`, never `5`), and each
-  lookup opens a new connection with no cookies (the BCS limit is per pod).
+  lookup opens a new connection with no cookies (the BCS limit is per pod). A hosted-cluster Dell server with a NIC
+  port known to be access is CRITICAL (`network.not_trunk`). **A release older than ADR-0073's 2026-12-01 update fails
+  a server's whole ingest on a policy metric it does not know: upgrade the collectors release before server-scan for it**
+  (newer ones skip and log the policy).
 - **`GET /servers/{id}` is cached per that server's revision, so it never embeds another document.** A VM's host
   (ADR-0059) is resolved by the uncached `GET /servers/{id}/vm-host`; the detail carries only `vm_host`'s names.
 - **Every call on the login path has a timeout, and a 503 says why** (ADR-0042). ldap3's sync
@@ -491,10 +494,9 @@ handoff.
 **2026-12-01 — fixes from the first live ACI run (7.4.0), ADR-0073 live-run update.**
 Moved to `docs/notes/session-log.md`: server-by-server writes and live credential reload (PR #50, released as 7.4.0).
 
-**Branch `fix/aci-first-live-run` (PR 1 of 3).** Plain ports are sent whole, lookups use a new connection with a 36 s
-per-account gap, 500s and timeouts retry once, the interface cache is gone (drop `aci_interface_cache` by hand).
+**Branch `fix/aci-first-live-run` (one PR, awaiting the operator's go-ahead to open it).** Plain ports sent whole,
+new connection per lookup, 36 s gap, one retry, interface cache gone (drop `aci_interface_cache` by hand);
+`/mac_location` fallback for iDRACs with no switch-connection view; `network.not_trunk`; search by leaf/switch MAC.
 
-**Next, agreed with the operator:** PR 2, servers whose iDRAC 404s on `DellSwitchConnections` (fallback path, then
-`EthernetInterfaces` MACs and BCS `/mac_location`, uncached); PR 3, CRITICAL for a hosted-cluster Dell server with a
-`NIC.*` port known to be access (unknown mode is not critical; the iDRAC port is ignored); then the live recheck on
-refresh and `/servers/available` (never `/leaf_port_by_mac`).
+**Next, agreed with the operator:** the live recheck on refresh and `/servers/available` (iDRAC + `/interface_info`,
+never a rate-limited lookup).

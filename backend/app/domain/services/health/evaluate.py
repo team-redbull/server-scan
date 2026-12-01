@@ -14,6 +14,8 @@ from datetime import datetime
 from itertools import groupby
 from typing import Any
 
+import structlog
+
 from app.domain.enums.core import HEALTH_SEVERITY_RANK, HealthSeverity
 from app.domain.models.health_policy import HealthPolicy
 from app.domain.services.health.conditions import evaluate_condition, leaf_metrics
@@ -34,6 +36,9 @@ CATEGORIES = (
     "name",
     "profile",
 )
+
+
+logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +186,11 @@ def evaluate_health(
 
         if not facts.get(f"{policy.category}.has_data", True):
             continue  # nothing read for this category: UNKNOWN, never a verdict (ADR-0027)
+
+        unknown = [m for m in leaf_metrics(policy.condition) if registry.get(m) is None]
+        if unknown:  # written by a newer release: skip it, never fail the whole server
+            logger.warning("health.policy_unknown_metric", policy_key=key, metrics=unknown)
+            continue
 
         active = evaluate_condition(policy.condition, facts, registry)
         evidence = {}

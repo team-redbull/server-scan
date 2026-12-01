@@ -328,8 +328,8 @@ documents. `--epoch auto` is `floor(unix_time / 21600) % 8`.
   multikey index, and structurally incapable of ReDoS or an unanchored
   collection scan, unlike unescaped or unanchored regex.
   `app.domain.services.search_tokens.build_search_tokens` builds that field
-  at ingest time from name/serial/model/vendor/tags/MACs (both colon and
-  bare-hex forms, so a PXE-script-style bare MAC and a colon-form MAC find
+  at ingest time from name/serial/model/vendor/tags/MACs, ACI leaf names and looked-up MACs
+  (MACs in both colon and bare-hex forms, so a PXE-script-style bare MAC and a colon-form MAC find
   the same server).
 
   Each value contributes **every suffix of itself that starts at a word
@@ -341,8 +341,9 @@ documents. `--epoch auto` is `floor(unix_time / 21600) % 8`.
   for the anchored one. See
   `docs/adr/0025-search-tokens-are-word-boundary-suffixes.md`.
 
-  `search_tokens` is written by `IngestService`, so a token-shape change
-  reaches existing documents only on their next collection.
+  `search_tokens` is written by `IngestService` (and rebuilt by the ACI job for a
+  server whose `aci` it changed), so a token-shape change reaches other documents
+  only on their next collection.
 - **Pagination is keyset (cursor-based), never `skip`/`offset`.** The
   cursor is an opaque, HMAC-signed token
   (`app.domain.services.cursor`) binding the current filter/sort
@@ -734,6 +735,7 @@ documents. `--epoch auto` is `floor(unix_time / 21600) % 8`.
   | `name.site_conflict` | the BMC IP prefix and the server's name name different sites (ADR-0057) | CRITICAL |
   | `memory.degraded_dimm` | a DIMM reports WARNING or CRITICAL | WARNING |
   | `network.all_links_down` | readable links ≥ 1, none up | CRITICAL |
+  | `network.not_trunk` | **Dell only**: a `HOSTED_CLUSTER` server with a `NIC.*` port whose ACI mode is known `access` (ADR-0073) | CRITICAL |
   | `network.single_link_up` | **the six physical manager types (not `KUBEVIRT`: a one-NIC VM is normal, ADR-0058)**: exactly one link up, however many were readable | CRITICAL |
   | `gpu.failed` | a GPU reports CRITICAL or DOWN | CRITICAL |
   | `gpu.uncorrectable_errors` | any uncorrectable ECC error | WARNING |
@@ -1135,7 +1137,7 @@ and exposed via reclassify/recalculate endpoints.
   `AuditService.record()`
   is the one place every mutation (maintenance changes, and real
   classification/health transitions from `reclassify`/`recalculate`/
-  ingestion) goes through. Classification-rule and health-policy CRUD are
+  ingestion/the ACI job) goes through. Classification-rule and health-policy CRUD are
   no longer in that list — both are read-only now, see Slice 5 below.
 - Ingestion emits `SERVER_CREATED` for genuinely new servers and
   `CLASSIFICATION_CHANGED`/`HEALTH_CHANGED` only on a real
@@ -2064,7 +2066,10 @@ older than `INVENTORY_ACI_MAC_CACHE_DAYS` (spread, `mac_is_due`), or whose port 
 invalidation).
 Each server's new `aci` is built by `build_nic`, which keeps last-known data for a skipped lookup or a failed port
 read, then written by `set_aci` with a revision CAS only when its content (all but `observed_at`) changed, with one
-`ACI_CHANGED` event. A server whose iDRAC read failed keeps its stored `aci`. Ingest, "Fetch now" and
+`ACI_CHANGED` event; the job then rebuilds that server's search tokens and health. A server whose iDRAC
+read failed keeps its stored `aci`. An iDRAC with no switch-connection view (404, and no switch port on the newer path) is read by its NICs' own MACs
+through `/mac_location` (uncached, same limit; `vpc_dual_homed` / `mac_not_learned`), and a hosted-cluster Dell
+server with a known access-mode NIC port is CRITICAL (`network.not_trunk`). Ingest, "Fetch now" and
 `/servers/available` carry the field forward and never re-read it: the BCS rate limit is the weekly job's. The
 Connectivity tab of a Dell server renders it grouped by leaf (`AciConnectivity.tsx`). Edge cases and their source
 are in the ADR.

@@ -28,6 +28,7 @@ from app.domain.services.aci import (
     InterfaceKind,
     LeafPort,
     LookupKind,
+    interface_arg,
     is_interface_data,
 )
 
@@ -36,6 +37,7 @@ logger = structlog.get_logger(__name__)
 _LOGIN = "/Login/getAuth"
 _LEAF_PORT = "/leaf_port_by_mac"
 _INTERFACE = "/interface_info"
+_MAC_LOCATION = "/mac_location"
 _MAX_BODY_BYTES = 1024 * 1024
 _MAX_NAME = 500
 _PORT = re.compile(r"^(eth(ernet)?)?\d+(/\d+){1,2}$", re.IGNORECASE)
@@ -314,7 +316,7 @@ class BcsClient:
         """
         started = self._clock()
         http = self._http
-        if path == _LEAF_PORT:
+        if path in (_LEAF_PORT, _MAC_LOCATION):
             http = self._lookup_http
             http.cookies.clear()
         async with http.stream(method, path, **kwargs) as response:
@@ -545,7 +547,45 @@ class BcsClient:
         Returns:
             LeafPort: RESOLVED, MISS (the fabric's own answer), or SKIPPED (never cached).
         """
-        params = {"fabric_name": fabric, "mac": mac}
+        return await self._paced_lookup(
+            _LEAF_PORT, {"fabric_name": fabric, "mac": mac}, self._leaf_port_result, not_after
+        )
+
+    async def mac_location(self, fabric: str, mac: str, not_after: float | None = None) -> LeafPort:
+        """
+        Where the fabric learned a server's own MAC; same limit and pacing as `leaf_port`.
+
+        Args:
+            fabric (str): The ACI fabric name.
+            mac (str): The server NIC's MAC, colon-separated.
+            not_after (float | None): Monotonic time no lookup is sent at or after.
+
+        Returns:
+            LeafPort: RESOLVED with a port or a VPC name, MISS when not learned, or SKIPPED.
+        """
+        return await self._paced_lookup(
+            _MAC_LOCATION, {"fabric_name": fabric, "mac": mac}, self._location_result, not_after
+        )
+
+    async def _paced_lookup(
+        self,
+        path: str,
+        params: dict[str, str],
+        read: Callable[[_Reply], LeafPort],
+        not_after: float | None,
+    ) -> LeafPort:
+        """
+        Send one rate-limited lookup, paced and rotated across accounts.
+
+        Args:
+            path (str): The endpoint.
+            params (dict[str, str]): Its query.
+            read (Callable[[_Reply], LeafPort]): Reads a non-429 answer.
+            not_after (float | None): Monotonic time no lookup is sent at or after.
+
+        Returns:
+            LeafPort: The answer.
+        """
         tried: set[str] = set()
         limited = False
         retried = False
@@ -569,7 +609,7 @@ class BcsClient:
             account.last_call = self._clock()
             self.lookups += 1
             try:
-                reply = await self._get(account, _LEAF_PORT, params)
+                reply = await self._get(account, path, params)
             except _NoTokenError:
                 tried.add(account.username)
                 continue
@@ -580,14 +620,14 @@ class BcsClient:
                     and self._retry_fits(not_after)
                 ):
                     retried = True
-                    await self._before_retry(_LEAF_PORT, type(exc).__name__)
+                    await self._before_retry(path, type(exc).__name__)
                     continue
                 return LeafPort(
                     LookupKind.SKIPPED, detail=f"BCS request failed ({type(exc).__name__})"
                 )
             if reply.status_code >= 500 and not retried and self._retry_fits(not_after):
                 retried = True
-                await self._before_retry(_LEAF_PORT, f"HTTP {reply.status_code}")
+                await self._before_retry(path, f"HTTP {reply.status_code}")
                 continue
             if reply.status_code == 429:
                 self.rate_limited += 1
@@ -603,7 +643,7 @@ class BcsClient:
                 tried.add(account.username)
                 continue
             account.interval = max(account.interval * self._pacing.shrink, self._pacing.floor)
-            return self._leaf_port_result(reply)
+            return read(reply)
 
     @staticmethod
     def _leaf_port_result(reply: _Reply) -> LeafPort:
@@ -623,6 +663,32 @@ class BcsClient:
             leaf, port = body.get("leaf"), body.get("port")
             if isinstance(leaf, str) and leaf and isinstance(port, str) and _PORT.match(port):
                 return LeafPort(LookupKind.RESOLVED, leaf=leaf[:_MAX_NAME], port=port)
+            if isinstance(body.get("error"), str):
+                return LeafPort(LookupKind.MISS, detail=body["error"][:_MAX_NAME])
+        logger.debug("aci.bcs_unrecognized", status=reply.status_code, body=reply.text[:200])
+        return LeafPort(LookupKind.SKIPPED, detail=reply.describe())
+
+    @staticmethod
+    def _location_result(reply: _Reply) -> LeafPort:
+        """
+        Read a `/mac_location` answer, whose `port` is a physical port or a VPC policy name.
+
+        Args:
+            reply (_Reply): A non-429 reply.
+
+        Returns:
+            LeafPort: RESOLVED, MISS with the fabric's error, else SKIPPED.
+        """
+        if reply.token_error:
+            return LeafPort(LookupKind.SKIPPED, detail="BCS kept refusing the token")
+        body = reply.json()
+        if reply.status_code == 200 and isinstance(body, dict):
+            leaf, port = body.get("leaf"), body.get("port")
+            if isinstance(leaf, str) and leaf and isinstance(port, str) and port.strip():
+                name = leaf[:_MAX_NAME]
+                if _PORT.match(port):
+                    return LeafPort(LookupKind.RESOLVED, leaf=name, port=interface_arg(port))
+                return LeafPort(LookupKind.RESOLVED, leaf=name, vpc=port.strip()[:_MAX_NAME])
             if isinstance(body.get("error"), str):
                 return LeafPort(LookupKind.MISS, detail=body["error"][:_MAX_NAME])
         logger.debug("aci.bcs_unrecognized", status=reply.status_code, body=reply.text[:200])

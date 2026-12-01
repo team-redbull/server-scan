@@ -350,6 +350,24 @@ def build_default_registry() -> MetricRegistry:
     )
     registry.register(
         MetricDef(
+            name="network.aci_access_port_count",
+            type=MetricType.INT,
+            category="network",
+            description="Hosted-cluster server NIC ports whose ACI leaf port is in access mode",
+            resolver=lambda f: _get(f, "network.aci_access_port_count", 0),
+        )
+    )
+    registry.register(
+        MetricDef(
+            name="network.aci_access_ports",
+            type=MetricType.STRING,
+            category="network",
+            description="Those NIC ports' names",
+            resolver=lambda f: _get(f, "network.aci_access_ports", ""),
+        )
+    )
+    registry.register(
+        MetricDef(
             name="network.links_up_count",
             type=MetricType.INT,
             category="network",

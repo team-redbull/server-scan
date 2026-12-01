@@ -341,6 +341,21 @@ describe("filterRows", () => {
 });
 
 describe("searchRows", () => {
+  it("finds a server by its ACI leaf name, leaf number or switch-port MAC", () => {
+    const rows = [
+      row({
+        name: "dell-1",
+        leaves: ["Leaf-625-F1-P2-R1-U08"],
+        aci_macs: ["8c:44:a5:c1:af:50"],
+      }),
+      row({ name: "dell-2" }),
+    ];
+
+    for (const query of ["leaf-625", "625", "8c:44:a5:c1:af:50", "8c44a5c1af50", "/leaf-62\\d/"]) {
+      expect(searchRows(rows, query).map((r) => r.name)).toEqual(["dell-1"]);
+    }
+  });
+
   it("matches the same fields the API's token search indexes (vendor and site included)", () => {
     expect(searchRows(FLEET, "cisco").map((r) => r.name)).toEqual(["srv-2"]);
     expect(searchRows(FLEET, "tlv")).toHaveLength(2);

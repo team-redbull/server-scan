@@ -571,3 +571,39 @@ async def test_a_retry_that_would_end_past_the_time_limit_is_not_made() -> None:
     assert calls == ["/leaf_port_by_mac", "/interface_info"]
     assert clock.slept == []
     await client.aclose()
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({"leaf": "Leaf-1163", "port": "eth1/43"}, (LookupKind.RESOLVED, "1/43", None)),
+        (
+            {"leaf": "Leaf-1109", "port": "VPC_To_Leaves_1109_1110_08"},
+            (LookupKind.RESOLVED, None, "VPC_To_Leaves_1109_1110_08"),
+        ),
+        ({"error": "mac not found in fabric"}, (LookupKind.MISS, None, None)),
+        ({"message": "Server error: list index out of range"}, (LookupKind.SKIPPED, None, None)),
+    ],
+)
+async def test_mac_location_reads_each_answer_shape(
+    body: dict[str, str], expected: tuple[LookupKind, str | None, str | None]
+) -> None:
+    clock = _Clock()
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/Login/getAuth":
+            return _login_ok(request)
+        paths.append(request.url.path)
+        return httpx.Response(200, json=body)
+
+    client = _client(handler, [("u1", "p1")], clock)
+    await client.login()
+
+    answer = await client.mac_location("Fabric-A", "d4:04:e6:00:00:0a")
+    await client.leaf_port("Fabric-A", "m1")
+
+    assert (answer.kind, answer.port, answer.vpc) == expected
+    assert paths == ["/mac_location", "/leaf_port_by_mac"]
+    assert clock.slept == [36.0]  # one bucket: both lookups share the account's gap
+    await client.aclose()

@@ -2,9 +2,10 @@
 
 Each server is written as soon as it is resolved: fully cached ones first (several at once), then,
 one at a time, those with new MACs, those with a port error, and re-checks of old cache entries.
-Owns exactly one field, `Server.aci`, written with a revision CAS and only when its content
-changed; ingest carries it forward. A server excluded, with no site in the fabric map, or whose
-iDRAC could not be read keeps its stored `aci` untouched: a failed read is never "uncabled".
+Owns one field, `Server.aci`, written with a revision CAS and only when its content changed, then
+rebuilds that server's search tokens and health; ingest carries `aci` forward. A server excluded,
+with no site in the fabric map, or whose iDRAC could not be read keeps its stored `aci` untouched:
+a failed read is never "uncabled".
 """
 
 from __future__ import annotations
@@ -19,12 +20,13 @@ from typing import Any, Protocol
 import structlog
 from pydantic import TypeAdapter
 
+from app.application.services.pipeline import health_change_data, health_from_state
 from app.domain.models.aci import AciNic, ServerAci
 from app.domain.models.audit_event import Actor, ActorType, EventType
+from app.domain.models.health_policy import HealthPolicy
 from app.domain.models.server import Server
 from app.domain.services.aci import (
     NO_LINK,
-    UNREAD,
     InterfaceInfo,
     InterfaceKind,
     LeafPort,
@@ -41,6 +43,9 @@ from app.domain.services.aci import (
     mac_is_due,
     normalize_mac,
 )
+from app.domain.services.health.evaluate import HealthState
+from app.domain.services.search_tokens import build_search_tokens
+from app.errors import ConflictError
 from app.utils.timeutil import utcnow
 
 logger = structlog.get_logger(__name__)
@@ -62,6 +67,10 @@ class AciRepository(Protocol):
 
     async def aci_targets(self) -> list[dict[str, Any]]:
         """Every Dell server's projection."""
+        ...
+
+    async def upsert_with_revision_check(self, server: Server, *, expected_revision: int) -> Server:
+        """Replace one server, only at that revision."""
         ...
 
     async def set_aci(self, server_id: str, aci: dict[str, Any], *, expected_revision: int) -> bool:
@@ -92,6 +101,10 @@ class AciCache(Protocol):
 class AciFabric(Protocol):
     """The BCS calls."""
 
+    async def mac_location(self, fabric: str, mac: str, not_after: float) -> LeafPort:
+        """Where the fabric learned a server's own MAC (rate-limited)."""
+        ...
+
     async def leaf_port(self, fabric: str, mac: str, not_after: float) -> LeafPort:
         """Resolve one MAC (rate-limited), sending nothing at or after `not_after`."""
         ...
@@ -100,6 +113,18 @@ class AciFabric(Protocol):
         self, fabric: str, leaf_dn: str, interface: str, not_after: float
     ) -> InterfaceInfo:
         """Read one port's enrichment, retrying nothing at or after `not_after`."""
+        ...
+
+
+class HealthJudge(Protocol):
+    """The health engine, as `HealthPolicyService` offers it."""
+
+    async def load_policies(self) -> list[HealthPolicy]:
+        """Every stored policy."""
+        ...
+
+    def evaluate_with_policies(self, server: Server, policies: list[HealthPolicy]) -> HealthState:
+        """One server's verdict."""
         ...
 
 
@@ -176,6 +201,7 @@ class AciRunSummary:
         seconds (int): The run's wall clock.
         mac_reverified (int): Cached MACs looked up again (old, or their port errored).
         mac_moved (int): Of those, now on another leaf or port, or unknown to the fabric.
+        mac_not_learned (int): Server MACs `/mac_location` does not know (not installed).
         rate_limit_waits (int): Pauses taken because every account was rate-limited.
         rate_limit_wait_seconds (int): Their total length.
         errors (list[str]): One line per problem.
@@ -200,6 +226,7 @@ class AciRunSummary:
     seconds: int = 0
     mac_reverified: int = 0
     mac_moved: int = 0
+    mac_not_learned: int = 0
     rate_limit_waits: int = 0
     rate_limit_wait_seconds: int = 0
     errors: list[str] = field(default_factory=list)
@@ -240,6 +267,7 @@ class _Run:
         unverified (dict): Answered from cache and not re-checked -> the cached MAC.
         due (dict): Of those, old enough to re-check this run.
         ports (dict): (fabric, leaf, port) -> the one read of it this run.
+        by_location (set): Pending keys that are a server's own MAC: asked every run, never cached.
         lookups_planned (int): How many never-seen MACs there were.
         lookups_done (int): How many have been handled.
         deferred (list[_Target]): Left unwritten until their errored ports' MACs are re-checked.
@@ -252,6 +280,7 @@ class _Run:
     pending: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     unverified: dict[tuple[str, str], str] = field(default_factory=dict)
     due: dict[tuple[str, str], str] = field(default_factory=dict)
+    by_location: set[tuple[str, str]] = field(default_factory=set)
     ports: dict[tuple[str, str, str], asyncio.Task[InterfaceInfo]] = field(default_factory=dict)
     lookups_planned: int = 0
     lookups_done: int = 0
@@ -289,6 +318,7 @@ class AciMappingService:
         clock: Callable[[], float] = time.monotonic,
         reload: Callable[[], Awaitable[bool | None]] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        health: HealthJudge | None = None,
     ) -> None:
         """
         Wire the job's collaborators. No I/O happens here.
@@ -304,6 +334,7 @@ class AciMappingService:
             reload (Callable[[], Awaitable[bool | None]] | None): Picks up changed credentials,
                 True when it did; awaited before each server and lookup, and while waiting.
             sleep (Callable[[float], Awaitable[None]]): Sleep, a test seam.
+            health (HealthJudge | None): When given, a written server's health is judged again.
         """
         self._repo = repo
         self._cache = cache
@@ -314,6 +345,8 @@ class AciMappingService:
         self._clock = clock
         self._reload = reload
         self._sleep = sleep
+        self._health = health
+        self._policies: list[HealthPolicy] | None = None
 
     async def _refresh(self) -> bool:
         """
@@ -346,7 +379,12 @@ class AciMappingService:
                 return
 
     async def _leaf_port(
-        self, fabric: str, mac: str, summary: AciRunSummary, deadline: float
+        self,
+        fabric: str,
+        mac: str,
+        summary: AciRunSummary,
+        deadline: float,
+        ask: Callable[[str, str, float], Awaitable[LeafPort]] | None = None,
     ) -> LeafPort:
         """
         One lookup, waiting out a rate limit on every account rather than skipping the MAC.
@@ -356,13 +394,14 @@ class AciMappingService:
             mac (str): The MAC to send.
             summary (AciRunSummary): The waits are counted into it.
             deadline (float): Monotonic time no wait may reach past.
+            ask (Callable | None): Which lookup to send; `leaf_port` by default.
 
         Returns:
             LeafPort: The answer; still rate-limited when the budget leaves no room to wait.
         """
         waits = 0
         while True:
-            answer = await self._fabric.leaf_port(fabric, mac, deadline)
+            answer = await (ask or self._fabric.leaf_port)(fabric, mac, deadline)
             if not answer.rate_limited:
                 return answer
             seconds = _RATE_LIMIT_WAITS[min(waits, len(_RATE_LIMIT_WAITS) - 1)]
@@ -483,9 +522,17 @@ class AciMappingService:
         now = utcnow()
         for target in targets:
             for conn in target.connections:
-                if conn.switch_mac in (NO_LINK, UNREAD):
+                if conn.lookup_mac is None:
                     continue
-                key = (target.fabric, normalize_mac(conn.switch_mac))
+                key = (target.fabric, normalize_mac(conn.lookup_mac))
+                if conn.server_mac is not None:
+                    if conn.stale:
+                        run.summary.stale_skipped += 1
+                        continue
+                    target.keys.append(key)
+                    run.pending.setdefault(key, [key[1]])
+                    run.by_location.add(key)
+                    continue
                 target.keys.append(key)
                 if key in run.macs or key in run.pending:
                     continue
@@ -532,7 +579,10 @@ class AciMappingService:
             run.summary.mac_skipped += 1
         else:
             await self._refresh()
-            answer = await self._lookup(fabric, mac, candidates, run)
+            if key in run.by_location:
+                answer = await self._locate(fabric, mac, run)
+            else:
+                answer = await self._lookup(fabric, mac, candidates, run)
             logger.debug(
                 "aci.mac_looked_up",
                 fabric=fabric,
@@ -651,6 +701,32 @@ class AciMappingService:
         self._error(summary, "mac", mac, f"not found on {fabric}: {answer.detail}")
         return answer
 
+    async def _locate(self, fabric: str, mac: str, run: _Run) -> LeafPort:
+        """
+        Ask where the fabric learned a server's MAC; never cached, a moved cable keeps the MAC.
+
+        "Not learned" is normal for a server that is not installed, so it is not an error.
+
+        Args:
+            fabric (str): The fabric.
+            mac (str): The server's MAC.
+            run (_Run): The budget and the counters.
+
+        Returns:
+            LeafPort: The answer.
+        """
+        summary = run.summary
+        summary.mac_lookups += 1
+        ask = self._fabric.mac_location
+        answer = await self._leaf_port(fabric, mac, summary, run.deadline, ask)
+        if answer.kind is LookupKind.SKIPPED:
+            summary.mac_skipped += 1
+            self._error(summary, "mac", mac, f"lookup skipped on {fabric}: {answer.detail}")
+        elif answer.kind is LookupKind.MISS:
+            summary.mac_not_learned += 1
+            logger.info("aci.mac_not_learned", fabric=fabric, mac=mac, detail=answer.detail)
+        return answer
+
     async def _port(self, fabric: str, leaf: str, port: str, run: _Run) -> InterfaceInfo:
         """
         Read one port's enrichment from BCS (not rate-limited, so never cached).
@@ -752,9 +828,12 @@ class AciMappingService:
         original = {nic.nic_fqdd: nic for nic in target.original}
         nics = []
         for conn in target.connections:
-            if conn.switch_mac == NO_LINK:
+            if conn.server_mac is None and conn.switch_mac == NO_LINK:
                 continue
-            lookup = macs.get((target.fabric, normalize_mac(conn.switch_mac)))
+            # A down port never seen cabled is an unused one, as `No Link` is.
+            if conn.server_mac is not None and conn.stale and conn.fqdd not in previous:
+                continue
+            lookup = macs.get((target.fabric, normalize_mac(conn.lookup_mac or "")))
             info = None
             if lookup is not None and lookup.kind is LookupKind.RESOLVED:
                 info = interfaces.get((target.fabric, lookup.leaf or "", lookup.port or ""))
@@ -846,6 +925,7 @@ class AciMappingService:
                     server_name=name,
                     data=change,
                 )
+                await self._derive(server_id, name)
                 return
             logger.info("aci.server_write_conflict", server=name, expected_revision=revision)
             fresh = await self._repo.get_by_id(server_id)
@@ -855,6 +935,53 @@ class AciMappingService:
             stored, revision = fresh.aci, fresh.revision
         self._count(target, "conflict", summary)
         self._error(summary, "write", name, "still changing after every attempt; next run")
+
+    async def _derive(self, server_id: str, name: str) -> None:
+        """
+        Rebuild what follows from a written `aci`: the search tokens, and the health.
+
+        A concurrent write loses nothing: the next collector run derives both from the stored `aci`.
+
+        Args:
+            server_id (str): The server.
+            name (str): Its name, for the log.
+        """
+        server = await self._repo.get_by_id(server_id)
+        if server is None:
+            return
+        tokens = build_search_tokens(server)
+        changed = tokens != server.search_tokens
+        state = None
+        previous = server.health
+        if self._health is not None:
+            if self._policies is None:
+                self._policies = await self._health.load_policies()
+            state = self._health.evaluate_with_policies(server, self._policies)
+            health = health_from_state(state)
+            if health.model_dump(exclude={"evaluated_at"}) != previous.model_dump(
+                exclude={"evaluated_at"}
+            ):
+                server.health, changed = health, True
+        if not changed:
+            return
+        expected = server.revision
+        server.search_tokens = tokens
+        server.revision += 1
+        server.updated_at = utcnow()
+        try:
+            await self._repo.upsert_with_revision_check(server, expected_revision=expected)
+        except ConflictError:
+            logger.info("aci.server_derive_conflict", server=name)
+            return
+        if state is not None and server.health.overall != previous.overall:
+            logger.info("aci.server_health", server=name, health=server.health.overall.value)
+            await self._audit.record(
+                EventType.HEALTH_CHANGED,
+                actor=ACI_ACTOR,
+                server_id=server_id,
+                server_name=name,
+                data=health_change_data(previous, state, self._policies or []),
+            )
 
     async def _finish(self, target: _Target, run: _Run, started: float, *, recheck: bool) -> None:
         """
@@ -971,7 +1098,10 @@ class AciMappingService:
         phase = self._clock()
         targets = await self._read_switches(selected, summary)
         summary.nic_rows = sum(
-            1 for t in targets for c in t.connections if c.switch_mac not in (NO_LINK, UNREAD)
+            1
+            for t in targets
+            for c in t.connections
+            if c.lookup_mac and not (c.server_mac and c.stale)
         )
         logger.info(
             "aci.phase_idrac_done",

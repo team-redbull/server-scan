@@ -25,9 +25,11 @@ import structlog
 
 from app.application.services.aci_mapping import AciConfig, AciMappingService, AciRunSummary
 from app.application.services.audit_service import AuditService
+from app.application.services.health_policy_service import HealthPolicyService
 from app.config import get_settings
 from app.config.settings import Settings
 from app.domain.services.aci import normalize_mac, parse_site_fabric_map
+from app.domain.services.health.metrics import build_default_registry
 from app.infrastructure.aci.bcs_client import (
     BcsClient,
     BcsConfigError,
@@ -48,6 +50,7 @@ from app.infrastructure.logging import configure_logging
 from app.infrastructure.mongodb import MongoClientHolder
 from app.infrastructure.mongodb.aci_cache_repository import MongoAciCacheRepository
 from app.infrastructure.mongodb.audit_event_repository import MongoAuditEventRepository
+from app.infrastructure.mongodb.health_policy_repository import MongoHealthPolicyRepository
 from app.infrastructure.mongodb.server_repository import MongoServerRepository
 
 logger = structlog.get_logger(__name__)
@@ -202,6 +205,7 @@ def _log_summary(summary: AciRunSummary) -> None:
         mac_reverified=summary.mac_reverified,
         mac_moved=summary.mac_moved,
         mac_skipped=summary.mac_skipped,
+        mac_not_learned=summary.mac_not_learned,
         rate_limit_waits=summary.rate_limit_waits,
         rate_limit_wait_seconds=summary.rate_limit_wait_seconds,
         stale_skipped=summary.stale_skipped,
@@ -287,6 +291,9 @@ async def _run(args: argparse.Namespace) -> int:
             fabric=bcs,
             reader=reader,
             audit=AuditService(repo=MongoAuditEventRepository(mongo)),
+            health=HealthPolicyService(
+                policy_repo=MongoHealthPolicyRepository(mongo), registry=build_default_registry()
+            ),
             config=config,
             reload=BcsAccountsReloader(files, bcs, raw_accounts),
         )

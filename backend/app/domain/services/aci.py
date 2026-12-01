@@ -16,6 +16,8 @@ from typing import Any
 from app.domain.models.aci import AciNic, AciNicStatus, ServerAci
 
 NO_LINK = "No Link"
+NOT_AVAILABLE = "Not Available"
+IDRAC_FQDD = "iDRAC.Embedded.1-1"
 UNREAD = ""
 _HEX = re.compile(r"^[0-9a-f]{1,2}$")
 _LEAF_POD = re.compile(r"-P(\d+)-", re.IGNORECASE)
@@ -30,19 +32,35 @@ _MAX_BINDINGS = 200
 @dataclass(frozen=True, slots=True)
 class SwitchConnection:
     """
-    One `DellSwitchConnections` member, as the iDRAC reports it.
+    One NIC port: a `DellSwitchConnections` member, or an `EthernetInterface` (`server_mac`).
 
     Attributes:
         fqdd (str): The NIC port, e.g. `NIC.Integrated.1-1-1`.
         switch_mac (str): `SwitchConnectionID`: the switch port's MAC, or `No Link`.
         switch_port (str | None): `SwitchPortConnectionID`, e.g. `Eth1/36`.
-        stale (bool): `StaleData == "Stale"`: the link is down, the rest is last-known.
+        stale (bool): The link is down (`StaleData == "Stale"`, or `LinkStatus` not up).
+        server_mac (str | None): The NIC's own MAC, on an iDRAC with no switch-connection data;
+            `switch_mac` is then unused and the fabric is asked where it learned this MAC.
+            `""` is such a NIC whose MAC could not be read.
     """
 
     fqdd: str
     switch_mac: str
     switch_port: str | None
     stale: bool
+    server_mac: str | None = None
+
+    @property
+    def lookup_mac(self) -> str | None:
+        """
+        The MAC to ask the fabric about.
+
+        Returns:
+            str | None: The server's or the switch port's MAC; None when there is none to ask.
+        """
+        if self.server_mac is not None:
+            return self.server_mac or None
+        return None if self.switch_mac in (NO_LINK, UNREAD) else self.switch_mac
 
 
 class LookupKind(StrEnum):
@@ -62,6 +80,8 @@ class LeafPort:
         kind (LookupKind): Resolved, a definite miss, or skipped (429, timeout, odd answer).
         leaf (str | None): The leaf name when resolved.
         port (str | None): The leaf port when resolved, `1/36` or `1/5/4`.
+        vpc (str | None): The VPC policy name, when the fabric learned the MAC on a VPC and so
+            names no port.
         detail (str | None): The fabric's error text, or why the lookup was skipped.
         rate_limited (bool): Skipped because BCS answered 429, so waiting can get an answer.
     """
@@ -71,6 +91,7 @@ class LeafPort:
     port: str | None = None
     detail: str | None = None
     rate_limited: bool = False
+    vpc: str | None = None
 
 
 class InterfaceKind(StrEnum):
@@ -144,6 +165,45 @@ def parse_switch_connections(payload: Mapping[str, Any]) -> SwitchReading:
             )
         )
     return SwitchReading(sorted(result, key=lambda c: c.fqdd))
+
+
+def has_nic_switch_data(reading: SwitchReading) -> bool:
+    """
+    Whether a switch-connection view names the switch port of at least one server NIC.
+
+    Newer iDRACs answer with every member `No Link` / `Not Available`, connected ones included.
+
+    Args:
+        reading (SwitchReading): A parsed `DellSwitchConnections`.
+
+    Returns:
+        bool: False when the view is unpopulated.
+    """
+    return any(
+        c.fqdd.upper().startswith("NIC.") and c.switch_mac not in (NO_LINK, NOT_AVAILABLE, UNREAD)
+        for c in reading.connections or []
+    )
+
+
+def own_nic(member: Mapping[str, Any], fqdd: str) -> SwitchConnection:
+    """
+    One Redfish `EthernetInterface` as a NIC to ask the fabric about.
+
+    Args:
+        member (Mapping[str, Any]): The resource.
+        fqdd (str): The name to store it under.
+
+    Returns:
+        SwitchConnection: `server_mac` is "" with no usable MAC; `stale` unless the link is up.
+    """
+    raw = member.get("MACAddress") or member.get("PermanentMACAddress")
+    mac = normalize_mac(raw) if isinstance(raw, str) else ""
+    if len(mac.split(":")) != 6 or not all(_HEX.match(group) for group in mac.split(":")):
+        mac = ""
+    up = str(member.get("LinkStatus") or "").strip().lower() == "linkup"
+    return SwitchConnection(
+        fqdd=fqdd, switch_mac=UNREAD, switch_port=None, stale=not up, server_mac=mac
+    )
 
 
 def normalize_mac(raw: str) -> str:
@@ -368,6 +428,8 @@ def build_nic(
     Returns:
         AciNic: The entry to store.
     """
+    if conn.server_mac is not None:
+        return _build_own_mac_nic(conn, lookup, info, previous)
     base = AciNic(
         nic_fqdd=conn.fqdd,
         switch_port_mac=normalize_mac(conn.switch_mac),
@@ -384,7 +446,11 @@ def build_nic(
                 "error": "the iDRAC did not report this port's switch MAC",
             }
         )
-    same_mac = previous is not None and previous.switch_port_mac == base.switch_port_mac
+    # An entry only ever read by the server's own MAC has no switch MAC to compare.
+    same_mac = previous is not None and (
+        previous.switch_port_mac == base.switch_port_mac
+        or (previous.switch_port_mac is None and previous.server_mac is not None)
+    )
     if lookup is None or lookup.kind is LookupKind.SKIPPED:
         if same_mac and previous is not None:
             status = AciNicStatus.LINK_DOWN if conn.stale else previous.status
@@ -392,6 +458,7 @@ def build_nic(
                 status = AciNicStatus.OK if previous.leaf else AciNicStatus.UNRESOLVED
             return previous.model_copy(
                 update={
+                    "switch_port_mac": base.switch_port_mac,
                     "switch_port_label": conn.switch_port,
                     "stale": conn.stale,
                     "status": status,
@@ -403,6 +470,29 @@ def build_nic(
     if lookup.kind is LookupKind.MISS:
         status = AciNicStatus.LINK_DOWN if conn.stale else AciNicStatus.UNRESOLVED
         return base.model_copy(update={"status": status, "error": lookup.detail})
+    return _resolved_nic(base, conn, lookup, info, previous)
+
+
+def _resolved_nic(
+    base: AciNic,
+    conn: SwitchConnection,
+    lookup: LeafPort,
+    info: InterfaceInfo | None,
+    previous: AciNic | None,
+) -> AciNic:
+    """
+    The entry for a NIC whose leaf port is known, with its details or the last-known ones.
+
+    Args:
+        base (AciNic): The NIC without switch information.
+        conn (SwitchConnection): The iDRAC's reading.
+        lookup (LeafPort): A resolved lookup naming a port.
+        info (InterfaceInfo | None): `interface_info` for that port, if fetched.
+        previous (AciNic | None): The stored entry for this FQDD.
+
+    Returns:
+        AciNic: The entry to store.
+    """
     resolved = base.model_copy(
         update={
             "leaf": lookup.leaf,
@@ -428,6 +518,86 @@ def build_nic(
             "error": info.detail if info is not None else "interface details were not read",
         }
     )
+
+
+def _kept_up_nic(base: AciNic, known: AciNic | None, detail: str | None) -> AciNic:
+    """
+    A linked NIC whose lookup was skipped: the last-known answer, no longer marked link-down.
+
+    Args:
+        base (AciNic): The NIC without switch information.
+        known (AciNic | None): The stored entry for this port.
+        detail (str | None): Why the lookup was skipped.
+
+    Returns:
+        AciNic: The entry to store.
+    """
+    if known is not None and known.status is AciNicStatus.MAC_NOT_LEARNED:
+        return known
+    if known is None or not known.leaf:
+        return base.model_copy(update={"status": AciNicStatus.UNRESOLVED, "error": detail})
+    if known.status is not AciNicStatus.LINK_DOWN:
+        return known
+    vpc = known.port is None and known.vpc_policy
+    status = AciNicStatus.VPC_DUAL_HOMED if vpc else AciNicStatus.OK
+    return known.model_copy(update={"stale": False, "status": status})
+
+
+def _build_own_mac_nic(
+    conn: SwitchConnection,
+    lookup: LeafPort | None,
+    info: InterfaceInfo | None,
+    previous: AciNic | None,
+) -> AciNic:
+    """
+    A NIC found by the server's own MAC: the fabric knows it only while the server sends.
+
+    An entry the switch view wrote for the same port is kept as last-known data too. A carried entry
+    keeps both MACs, so a replaced card is noticed by whichever reading comes next.
+
+    Args:
+        conn (SwitchConnection): The iDRAC's reading, `server_mac` set.
+        lookup (LeafPort | None): The `/mac_location` answer; None for a link-down NIC.
+        info (InterfaceInfo | None): `interface_info`, when the answer named a port.
+        previous (AciNic | None): The stored entry for this FQDD.
+
+    Returns:
+        AciNic: The entry to store.
+    """
+    if conn.server_mac == "":
+        if previous is None:
+            error = "the iDRAC did not report this NIC's MAC"
+            return AciNic(nic_fqdd=conn.fqdd, status=AciNicStatus.UNRESOLVED, error=error)
+        if conn.stale:
+            return previous.model_copy(update={"stale": True, "status": AciNicStatus.LINK_DOWN})
+        if previous.status is not AciNicStatus.LINK_DOWN:
+            return previous
+        return _kept_up_nic(AciNic(nic_fqdd=conn.fqdd), previous, None)
+    base = AciNic(nic_fqdd=conn.fqdd, server_mac=conn.server_mac, stale=conn.stale)
+    known = None
+    if previous is not None and previous.server_mac in (None, conn.server_mac):
+        known = previous.model_copy(update={"server_mac": conn.server_mac})
+    if conn.stale:
+        if known is None:
+            return base.model_copy(update={"status": AciNicStatus.LINK_DOWN})
+        return known.model_copy(update={"stale": True, "status": AciNicStatus.LINK_DOWN})
+    if lookup is None or lookup.kind is LookupKind.SKIPPED:
+        return _kept_up_nic(base, known, lookup.detail if lookup else None)
+    if lookup.kind is LookupKind.MISS:
+        silent = {"status": AciNicStatus.MAC_NOT_LEARNED, "error": None}
+        if known is not None and known.leaf:
+            return known.model_copy(update={**silent, "stale": True})
+        return base.model_copy(update=silent)
+    if lookup.vpc is not None:
+        return base.model_copy(
+            update={
+                "leaf": lookup.leaf,
+                "leaf_dn": leaf_dn(lookup.leaf or ""),
+                "vpc_policy": lookup.vpc,
+                "status": AciNicStatus.VPC_DUAL_HOMED,
+            }
+        )
+    return _resolved_nic(base, conn, lookup, info, known)
 
 
 def content_view(aci: ServerAci | None) -> dict[str, Any] | None:

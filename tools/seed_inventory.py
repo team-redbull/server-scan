@@ -27,12 +27,14 @@ from app.application.services.bootstrap import (
 from app.application.services.classification_service import ClassificationService
 from app.application.services.health_policy_service import HealthPolicyService
 from app.application.services.ingest import IngestService
+from app.application.services.pipeline import health_from_state
 from app.config import get_settings
 from app.config.settings import Settings
 from app.domain.enums import OpenShiftState, Vendor
 from app.domain.models.manager import LEGACY_KUBEVIRT_MANAGER_ID, ManagerRun
 from app.domain.services.health.metrics import build_default_registry
 from app.domain.services.regex_engine import RegexModuleEngine
+from app.domain.services.search_tokens import build_search_tokens
 from app.domain.value_objects.gpu_catalog import gpu_catalog
 from app.domain.value_objects.site import site_catalog
 from app.infrastructure.logging import configure_logging
@@ -231,7 +233,8 @@ async def _run(*, count: int, seed: int, epoch: int = 0) -> None:
         )
 
         reported = await _seed_openshift(
-            MongoServerRepository(mongo, cursor_secret=settings.cursor_secret)
+            MongoServerRepository(mongo, cursor_secret=settings.cursor_secret),
+            HealthPolicyService(policy_repo=policy_repo, registry=registry),
         )
 
         logger.info(
@@ -249,7 +252,7 @@ async def _run(*, count: int, seed: int, epoch: int = 0) -> None:
         await mongo.close()
 
 
-async def _seed_openshift(repo: MongoServerRepository) -> int:
+async def _seed_openshift(repo: MongoServerRepository, health: HealthPolicyService) -> int:
     """
     Stand in for the two OpenShift jobs and the ACI job, over the fleet just seeded.
 
@@ -258,12 +261,14 @@ async def _seed_openshift(repo: MongoServerRepository) -> int:
 
     Args:
         repo (MongoServerRepository): Where the fleet was just written.
+        health (HealthPolicyService): Judges a server again once it has `aci`.
 
     Returns:
         int: How many servers a cluster or an MCE reported on — the
             `AVAILABLE` ones are not counted, since nothing holds them.
     """
     reported = 0
+    policies = await health.load_policies()
     cursor: str | None = None
     while True:
         page = await repo.list_page(
@@ -278,6 +283,10 @@ async def _seed_openshift(repo: MongoServerRepository) -> int:
         for server in page.items:
             server.openshift = openshift_for(server)
             server.aci = aci_for(server)
+            if server.aci is not None:
+                state = health.evaluate_with_policies(server, policies)
+                server.health = health_from_state(state)
+                server.search_tokens = build_search_tokens(server)
             if server.openshift.lifecycle_state is not OpenShiftState.AVAILABLE:
                 reported += 1
             await repo.upsert(server)

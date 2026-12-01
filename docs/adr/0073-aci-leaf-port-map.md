@@ -26,10 +26,10 @@ exercised against the real BCS by this repo**: the client is built from the brie
   `backoffLimit: 0` (a rerun would spend the rate limit again; next week is the retry),
   `activeDeadlineSeconds: 43200`, triggerable from the Jobs page with a warning (ADR-0055). It implements no
   `ServerInventoryProvider` and never goes through `IngestService`.
-- **It owns exactly one field, `Server.aci` (`ServerAci`), Dell only.** `None` = never scanned; `nics: []` = scanned,
+- **It owns one field, `Server.aci` (it also rebuilds that server's search tokens and health, 2026-12-01) (`ServerAci`), Dell only.** `None` = never scanned; `nics: []` = scanned,
   no NIC with a link. Per NIC: `nic_fqdd`, `switch_port_mac`/`switch_port_label`, `leaf`, `leaf_dn`, `port`, `speed`,
   `gbic`, `aep`, `mode`, `vpc_policy`, `static_bindings`, `lldp`, `cdp`, `stale`, `status`
-  (`ok|link_down|unresolved|interface_error`) and `error`.
+  (`ok|link_down|unresolved|interface_error|vpc_dual_homed|mac_not_learned`) and `error`.
 - **Written like the warranty sync (ADR-0070):** a revision CAS (`MongoServerRepository.set_aci`, 3 attempts, then
   counted as a conflict and retried next week), and only when the content changed: everything but `observed_at` is
   compared, so `observed_at` is when the content last changed. One `ACI_CHANGED` audit event per write
@@ -90,7 +90,7 @@ exercised against the real BCS by this repo**: the client is built from the brie
   port that is not `1/36`-shaped is not trusted.
 - **UI:** a Dell server's Connectivity tab shows the leaf-port view grouped by leaf; Cisco and HPE are unchanged.
   The History tab and Events page describe `ACI_CHANGED`. No new endpoint: `GET /servers/{id}` carries
-  `ServerDetail.aci`; `/servers/rows` has no column for it.
+  `ServerDetail.aci`; `/servers/rows` carries only `leaves` and `aci_macs`, for search.
 
 ### The operator's decisions (2026-11-30)
 
@@ -279,3 +279,46 @@ checked from this repo.
   `db.aci_interface_cache.drop()` in the Server Scan database. `--purge-interface-cache`,
   `aci.interfaceCacheDays` and `INVENTORY_ACI_INTERFACE_CACHE_DAYS` no longer exist.
 - **`pymongo` DEBUG heartbeats** were about two thirds of the log; that logger is pinned to INFO.
+
+## Update 2026-12-01: iDRACs with no switch-connection view
+
+From the operator's report on one newer server model (BCS and iDRAC behaviour is the operator's observation).
+
+- **Symptom:** `DellSwitchConnections` under `NetworkPorts` answers 404. The collection is at
+  `Systems/System.Embedded.1/Oem/Dell/DellSwitchConnections`, but every member reads `No Link` / `Not Available`,
+  connected ports included.
+- **Fallback.** On a 404 the job reads the newer path and uses it only if it names a switch port for at least one
+  `NIC.*` port. Otherwise it reads each NIC's own MAC and `LinkStatus` from the system and iDRAC
+  `EthernetInterfaces` (the iDRAC port is stored as `iDRAC.Embedded.1-1`) and asks BCS `/mac_location`, where the
+  fabric learned that MAC. `ServerPortConnectionRefresh` is not triggered: it changes the iDRAC and is unverified.
+- **`/mac_location` shares the lookup limit** and pacing, and is **never cached**: a moved cable keeps the server's
+  MAC, so a cached answer would go stale unnoticed. A physical port gets the usual `interface_info`. A VPC policy
+  name instead of a port is stored as `vpc_dual_homed` with the leaf and that name and no port details:
+  `/interfaces_from_vpc` takes a selector profile (not the policy) and lists every port of both leaves.
+- **Limitation:** the fabric learns a MAC only while the server sends, so a server that is not installed reads
+  `mac_not_learned`. That is not an error, and earlier data is kept, marked stale. A bonded server may show only one
+  of its two NICs this way (not verified).
+- `AciNic.server_mac` marks these NICs (`switch_port_mac` is null). A down NIC never seen cabled is left out.
+
+## Update 2026-12-01: hosted-cluster ports must be trunk
+
+Operator rule. A **Dell** server classified `HOSTED_CLUSTER` with any `NIC.*` port in `access` mode is CRITICAL
+(`network.not_trunk`, "server ports are not in trunk: <ports>"). A port with no known mode (link down and never
+read, VPC only, not learned, no AEP) is not judged, and the iDRAC port is ignored. Kept last-known modes count.
+Like every `network` policy it is skipped when no link state was read (ADR-0027). The ACI job re-judges health
+for each server it writes.
+- **Upgrade the collectors release first, then `server-scan`** (the reverse of the usual order). The policy names a
+  new metric, and an older release fails the whole ingest of each Dell server once the new API has seeded it. A new
+  collector against the old API is safe: it finds no such policy and writes nothing the old API cannot load.
+- **Rollback** leaves the policy in Mongo. Disable it by hand:
+  `db.health_policies.updateOne({policy_key: "network.not_trunk"}, {$set: {enabled: false}})` (it stays disabled
+  through a re-upgrade).
+- From this release, evaluation skips and logs a policy naming a metric it does not know, so the next new metric
+  needs no order. An own-MAC reading and a switch-view reading of the same port share its last-known data.
+
+## Update 2026-12-01: search by leaf
+
+`/servers` search finds a Dell server by an ACI leaf name (so `leaf-625` or `625`), a switch-port MAC or a
+`mac_location` MAC. `ServerRow` carries `leaves` and `aci_macs` (under 150 bytes for a scanned server), and
+`search_tokens` includes them for `GET /servers?search=`; the job rebuilds the tokens after each write. The first
+collector run after the upgrade rewrites each scanned server once.

@@ -11,6 +11,7 @@ from app.application.services.ingest import IngestService
 from app.domain.models.aci import AciNic, AciNicStatus, ServerAci
 from app.domain.models.server import Server
 from app.domain.ports.provider import ProviderServer, ServerIdentity, ServerInventoryProvider
+from app.domain.services.search_tokens import build_search_tokens
 from app.domain.value_objects.site import site_catalog
 from app.infrastructure.mongodb import MongoClientHolder
 from app.infrastructure.mongodb.aci_cache_repository import MongoAciCacheRepository
@@ -120,7 +121,7 @@ async def _all(mongo: MongoClientHolder) -> list[Server]:
 
 
 async def _seed_with_aci(mongo: MongoClientHolder) -> Server:
-    """Ingest one Dell server, then write `_ACI` onto it the way the job does."""
+    """Ingest one Dell server, then write `_ACI` and its search tokens the way the job does."""
     await _service(mongo).ingest(_Provider(_record()))
     [server] = await _all(mongo)
     assert await _repo(mongo).set_aci(
@@ -128,6 +129,10 @@ async def _seed_with_aci(mongo: MongoClientHolder) -> Server:
     )
     [stored] = await _all(mongo)
     assert stored.aci == _ACI
+    expected = stored.revision
+    stored.search_tokens = build_search_tokens(stored)
+    stored.revision += 1
+    await _repo(mongo).upsert_with_revision_check(stored, expected_revision=expected)
     return stored
 
 
