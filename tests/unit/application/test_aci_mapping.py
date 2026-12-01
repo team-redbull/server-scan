@@ -125,7 +125,7 @@ class _Fabric:
     looked_up: list[str] = field(default_factory=list)
     interface_calls: int = 0
 
-    async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+    async def leaf_port(self, fabric: str, mac: str, not_after: float = 0.0) -> LeafPort:
         self.looked_up.append(mac)
         return self.answers.get(
             mac, LeafPort(LookupKind.MISS, detail="backplane mac not found in the fabric")
@@ -609,7 +609,7 @@ async def test_a_resolved_server_is_written_before_the_next_lookup() -> None:
 
     @dataclass
     class _Watching(_Fabric):
-        async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+        async def leaf_port(self, fabric: str, mac: str, not_after: float = 0.0) -> LeafPort:
             written_at_lookup.append(len(repo.writes))
             return await _Fabric.leaf_port(self, fabric, mac)
 
@@ -629,7 +629,7 @@ async def test_a_fully_cached_server_is_written_before_any_lookup() -> None:
 
     @dataclass
     class _Watching(_Fabric):
-        async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+        async def leaf_port(self, fabric: str, mac: str, not_after: float = 0.0) -> LeafPort:
             written.append([server_id for server_id, _ in repo.writes])
             return await _Fabric.leaf_port(self, fabric, mac)
 
@@ -649,7 +649,7 @@ async def test_a_job_killed_mid_lookups_keeps_the_servers_already_written() -> N
 
     @dataclass
     class _Dying(_Fabric):
-        async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+        async def leaf_port(self, fabric: str, mac: str, not_after: float = 0.0) -> LeafPort:
             if mac == _MAC_B:
                 raise asyncio.CancelledError
             return await _Fabric.leaf_port(self, fabric, mac)
@@ -744,7 +744,7 @@ class _YieldingFabric(_Fabric):
     ports_in_flight: int = 0
     most_ports: int = 0
 
-    async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+    async def leaf_port(self, fabric: str, mac: str, not_after: float = 0.0) -> LeafPort:
         self.lookups_in_flight += 1
         self.most_lookups = max(self.most_lookups, self.lookups_in_flight)
         if self.gate is not None:
@@ -828,7 +828,7 @@ async def test_credentials_are_reloaded_before_a_recheck_lookup() -> None:
 
     @dataclass
     class _Spy(_Fabric):
-        async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+        async def leaf_port(self, fabric: str, mac: str, not_after: float = 0.0) -> LeafPort:
             seen_at_lookup.append(len(reloads))
             return await _Fabric.leaf_port(self, fabric, mac)
 
@@ -918,7 +918,7 @@ async def test_a_recheck_that_raises_never_stops_the_rechecks_after_it() -> None
 
     @dataclass
     class _Raising(_Fabric):
-        async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+        async def leaf_port(self, fabric: str, mac: str, not_after: float = 0.0) -> LeafPort:
             if mac == _MAC_A:
                 raise RuntimeError("boom")
             return await _Fabric.leaf_port(self, fabric, mac)
@@ -953,7 +953,7 @@ class _Time:
 class _LimitedFabric(_Fabric):
     limited_for: int = 0
 
-    async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+    async def leaf_port(self, fabric: str, mac: str, not_after: float = 0.0) -> LeafPort:
         if self.limited_for > 0:
             self.limited_for -= 1
             self.looked_up.append(mac)
@@ -1064,3 +1064,20 @@ async def test_with_the_real_client_two_limited_accounts_are_waited_out() -> Non
     assert lookups == [_MAC_A] * 7
     assert (summary.rate_limit_waits, summary.mac_skipped) == (3, 0)
     assert repo.docs[0]["aci"]["nics"][0]["leaf"] == "Leaf-101"
+
+
+async def test_a_slow_reload_during_a_pause_never_sends_a_lookup_past_the_budget() -> None:
+    time = _Time()
+    fabric = _LimitedFabric(limited_for=100)
+
+    async def reload() -> bool:
+        if time.slept:
+            time.now += 500
+        return False
+
+    _, service = _timed(fabric, time, budget=100, reload=reload)
+
+    summary = await service.run()
+
+    assert fabric.looked_up == [_MAC_A]
+    assert summary.mac_skipped == 1

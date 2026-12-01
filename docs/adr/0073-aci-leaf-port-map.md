@@ -251,7 +251,9 @@ answered 429, that MAC was given up for the week, and the next one usually hit t
 left. Now `AciMappingService` waits 70 s, then 300 s, then 600 s for each further try, and sends the same MAC again;
 the next MAC starts at 70 s. The pause is slept in 60 s steps, re-reading the credentials after each, and ends at once
 when they change, so adding a user unblocks a waiting run. A pause that would pass the lookup budget is not taken: the
-MAC is skipped as before and the server is still written. Only a real 429 is waited for (`LeafPort.rate_limited`);
+MAC is skipped as before and the server is still written. No lookup is sent at or after the budget, whether a
+pause, the account's own pacing or a slow credential reload would carry it past. An account whose expired token cannot
+be renewed is passed over for the next, so it never hides that the others are rate-limited. Only a real 429 is waited for (`LeafPort.rate_limited`);
 accounts that are rejected or cannot log in are skipped, and no longer reported as "rate-limited". Each pause logs
 `aci.waiting_for_rate_limit` (MAC, seconds, budget left); `run_completed` adds `rate_limit_waits` and
 `rate_limit_wait_seconds`.

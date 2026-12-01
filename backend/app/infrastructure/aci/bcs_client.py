@@ -483,7 +483,7 @@ class BcsClient:
             return reply
         logger.info("aci.bcs_token_expired", user=account.username)
         if not await self._login(account, stale=used):
-            return reply
+            raise _NoTokenError(account.username)
         return await self._send(
             "GET", path, params=params, headers={"Authorization": f"Bearer {account.token}"}
         )
@@ -497,13 +497,14 @@ class BcsClient:
         """
         return [account for account in self._accounts if not account.disabled]
 
-    async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+    async def leaf_port(self, fabric: str, mac: str, not_after: float | None = None) -> LeafPort:
         """
         Resolve one switch-port MAC to its leaf and port, paced and rotated across accounts.
 
         Args:
             fabric (str): The ACI fabric name.
             mac (str): The MAC, colon-separated.
+            not_after (float | None): Monotonic time no lookup is sent at or after.
 
         Returns:
             LeafPort: RESOLVED, MISS (the fabric's own answer), or SKIPPED (never cached).
@@ -521,6 +522,9 @@ class BcsClient:
                 return LeafPort(LookupKind.SKIPPED, detail=reason, rate_limited=limited)
             account = min(candidates, key=lambda a: a.ready_at())
             wait = account.ready_at() - self._clock()
+            if not_after is not None and self._clock() + max(wait, 0.0) >= not_after:
+                detail = "lookup budget spent"
+                return LeafPort(LookupKind.SKIPPED, detail=detail, rate_limited=limited)
             if wait > 0:
                 await self._sleep(wait)
                 if account not in self._accounts or account.disabled:

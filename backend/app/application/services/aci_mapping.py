@@ -100,8 +100,8 @@ class AciCache(Protocol):
 class AciFabric(Protocol):
     """The BCS calls."""
 
-    async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
-        """Resolve one MAC (rate-limited)."""
+    async def leaf_port(self, fabric: str, mac: str, not_after: float) -> LeafPort:
+        """Resolve one MAC (rate-limited), sending nothing at or after `not_after`."""
         ...
 
     async def interface_info(self, fabric: str, leaf_dn: str, interface: str) -> InterfaceInfo:
@@ -374,7 +374,7 @@ class AciMappingService:
         """
         waits = 0
         while True:
-            answer = await self._fabric.leaf_port(fabric, mac)
+            answer = await self._fabric.leaf_port(fabric, mac, deadline)
             if not answer.rate_limited:
                 return answer
             seconds = _RATE_LIMIT_WAITS[min(waits, len(_RATE_LIMIT_WAITS) - 1)]
@@ -393,6 +393,8 @@ class AciMappingService:
             started = self._clock()
             await self._pause(seconds)
             summary.rate_limit_wait_seconds += round(self._clock() - started)
+            if self._clock() >= deadline:  # a slow credential reload can outlast the pause
+                return answer
 
     def _error(self, summary: AciRunSummary, kind: str, name: str, detail: str) -> None:
         """
