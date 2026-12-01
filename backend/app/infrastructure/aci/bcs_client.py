@@ -1,7 +1,8 @@
 """Client for the BCS backend that fronts the ACI controllers (ADR-0073).
 
 `/leaf_port_by_mac` is rate-limited per username (10/min, 50/h, per backend pod), so each account
-keeps its own JWT, pacing interval and cooldown; a 429 rotates to the next ready account.
+keeps its own JWT, pacing interval and cooldown; a 429 rotates to the next ready account, and
+a 429 from all of them is reported as `rate_limited` for the job to wait out.
 `/interface_info` is not limited. A token expiry is a 401 with `Error decoding token`; it is
 recognized by that body whatever the status code, and the account logs in again once.
 """
@@ -86,7 +87,10 @@ class _Account:
         last_call (float | None): Monotonic time of its last lookup.
         cooldown_until (float): Monotonic time before which it must not be used.
         token (str | None): Its JWT.
-        disabled (bool): True after a rejected login; skipped for the rest of the run.
+        disabled (bool): True after a rejected login; skipped until its password changes.
+        login_retry_at (float): Monotonic time before which a failed login is not retried.
+        bad_logins (int): Unexpected login answers in a row.
+        lock (asyncio.Lock): One login at a time, so a wrong password is not sent in parallel.
     """
 
     username: str
@@ -96,6 +100,9 @@ class _Account:
     cooldown_until: float = 0.0
     token: str | None = field(default=None, repr=False)
     disabled: bool = False
+    login_retry_at: float = 0.0
+    bad_logins: int = 0
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     def ready_at(self) -> float:
         """
@@ -220,6 +227,9 @@ def build_verify(*, verify_tls: bool, ca_bundle: str) -> ssl.SSLContext | bool:
     return context
 
 
+_MAX_BAD_LOGINS = 3
+
+
 class BcsClient:
     """Paced, multi-account access to the two BCS endpoints this job reads."""
 
@@ -275,6 +285,7 @@ class BcsClient:
         )
         self.lookups = 0
         self.rate_limited = 0
+        self._login_failed: set[str] = set()
 
     async def aclose(self) -> None:
         """Close the HTTP client."""
@@ -312,37 +323,77 @@ class BcsClient:
         )
         return _Reply(response.status_code, b"".join(chunks).decode("utf-8", "replace"))
 
-    async def _login(self, account: _Account) -> bool:
+    async def _login(self, account: _Account, stale: str | None = None) -> bool:
         """
-        Log one account in; only a rejected credential disables it for the run.
+        Get the account a token, one login at a time per account.
+
+        A rejection (401, 403, `"false"`, or repeated unexpected answers) disables the account;
+        any other failure waits a cooldown, so a bad password is never hammered at the directory.
 
         Args:
             account (_Account): The account.
+            stale (str | None): A token BCS just refused, which must be replaced.
 
         Returns:
-            bool: False when BCS rejected it (`answer` is `"false"`) or could not answer.
+            bool: Whether the account now holds a usable token.
         """
-        try:
-            reply = await self._send(
-                "POST",
-                _LOGIN,
-                json={"username": account.username, "password": account.password},
-            )
-        except httpx.HTTPError as exc:
-            logger.warning("aci.bcs_login_failed", user=account.username, error=type(exc).__name__)
-            return False
-        body = reply.json() if reply.status_code == 200 else None
-        answer = body.get("answer") if isinstance(body, dict) else None
-        if reply.status_code != 200 or not isinstance(answer, str):
-            logger.warning("aci.bcs_login_failed", user=account.username, status=reply.status_code)
-            return False
-        if not answer or answer.lower() == "false":
-            logger.error("aci.bcs_login_rejected", user=account.username)
-            account.disabled = True
-            return False
-        account.token = answer
-        logger.info("aci.bcs_login_ok", user=account.username)
-        return True
+        async with account.lock:
+            if account.disabled:
+                return False
+            if account.token is not None and account.token != stale:
+                return True
+            account.token = None
+            if self._clock() < account.login_retry_at:
+                return False
+            try:
+                reply = await self._send(
+                    "POST",
+                    _LOGIN,
+                    json={"username": account.username, "password": account.password},
+                )
+            except httpx.HTTPError as exc:
+                self._login_failure(account)
+                logger.error(  # noqa: TRY400 - the type is the cause; a traceback could hold the body
+                    "aci.bcs_login_failed", user=account.username, error=type(exc).__name__
+                )
+                return False
+            body = reply.json() if reply.status_code == 200 else None
+            answer = body.get("answer") if isinstance(body, dict) else None
+            refused = reply.status_code in (401, 403)
+            if not refused and (reply.status_code != 200 or not isinstance(answer, str)):
+                self._login_failure(account)
+                logger.error(
+                    "aci.bcs_login_failed", user=account.username, status=reply.status_code
+                )
+                if reply.status_code < 500 and reply.status_code != 429:
+                    account.bad_logins += 1
+                if account.bad_logins < _MAX_BAD_LOGINS:
+                    return False
+                refused = True
+            if refused or not answer or answer.lower() == "false":
+                self._login_failed.add(account.username)
+                account.disabled = True
+                logger.error(
+                    "aci.bcs_login_rejected",
+                    user=account.username,
+                    hint="check this user's name and password; not used again until changed",
+                )
+                return False
+            account.token = answer
+            account.bad_logins = 0
+            self._login_failed.discard(account.username)
+            logger.info("aci.bcs_login_ok", user=account.username)
+            return True
+
+    def _login_failure(self, account: _Account) -> None:
+        """
+        Remember a failed login and when it may be tried again.
+
+        Args:
+            account (_Account): The account.
+        """
+        self._login_failed.add(account.username)
+        account.login_retry_at = self._clock() + self._pacing.cooldown
 
     async def login(self) -> None:
         """
@@ -352,8 +403,60 @@ class BcsClient:
             BcsLoginError: When none could.
         """
         results = [await self._login(account) for account in self._accounts]
+        self._log_accounts()
         if not any(results):
             raise BcsLoginError("no INVENTORY_ACI_BCS_ACCOUNTS account could log in to BCS")
+
+    @property
+    def failed_logins(self) -> list[str]:
+        """The configured users whose latest login did not succeed."""
+        configured = {account.username for account in self._accounts}
+        return sorted(self._login_failed & configured)
+
+    def _log_accounts(self) -> None:
+        """Say how many accounts there are and which cannot log in."""
+        failed = self.failed_logins
+        log = logger.error if failed else logger.info
+        log("aci.bcs_accounts", configured=len(self._accounts), failed_logins=failed)
+
+    async def set_accounts(self, accounts: list[tuple[str, str]]) -> None:
+        """
+        Replace the account list while running, logging new and changed users in at once.
+
+        Every user that stays keeps its pacing. A password is swapped under the account's lock,
+        so a login in flight with the old one cannot mark the new one rejected.
+
+        Args:
+            accounts (list[tuple[str, str]]): (username, password) pairs, at least one.
+        """
+        current = {account.username: account for account in self._accounts}
+        merged: list[_Account] = []
+        to_login: list[_Account] = []
+        added, changed = [], []
+        for username, password in dict(accounts).items():
+            old = current.get(username)
+            if old is not None and old.password == password:
+                merged.append(old)
+                continue
+            if old is None:
+                added.append(username)
+                account = _Account(
+                    username=username, password=password, interval=self._pacing.start
+                )
+            else:
+                changed.append(username)
+                account = old
+                async with account.lock:
+                    account.password, account.token = password, None
+                    account.disabled, account.bad_logins, account.login_retry_at = False, 0, 0.0
+            merged.append(account)
+            to_login.append(account)
+        removed = sorted(set(current) - {account.username for account in merged})
+        self._accounts = merged
+        logger.info("aci.bcs_accounts_reloaded", added=added, changed=changed, removed=removed)
+        for account in to_login:
+            await self._login(account)
+        self._log_accounts()
 
     async def _get(self, account: _Account, path: str, params: dict[str, str]) -> _Reply:
         """
@@ -372,14 +475,15 @@ class BcsClient:
         """
         if account.token is None and not await self._login(account):
             raise _NoTokenError(account.username)
+        used = account.token
         reply = await self._send(
-            "GET", path, params=params, headers={"Authorization": f"Bearer {account.token}"}
+            "GET", path, params=params, headers={"Authorization": f"Bearer {used}"}
         )
         if not reply.token_error:
             return reply
         logger.info("aci.bcs_token_expired", user=account.username)
-        if not await self._login(account):
-            return reply
+        if not await self._login(account, stale=used):
+            raise _NoTokenError(account.username)
         return await self._send(
             "GET", path, params=params, headers={"Authorization": f"Bearer {account.token}"}
         )
@@ -393,28 +497,38 @@ class BcsClient:
         """
         return [account for account in self._accounts if not account.disabled]
 
-    async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+    async def leaf_port(self, fabric: str, mac: str, not_after: float | None = None) -> LeafPort:
         """
         Resolve one switch-port MAC to its leaf and port, paced and rotated across accounts.
 
         Args:
             fabric (str): The ACI fabric name.
             mac (str): The MAC, colon-separated.
+            not_after (float | None): Monotonic time no lookup is sent at or after.
 
         Returns:
             LeafPort: RESOLVED, MISS (the fabric's own answer), or SKIPPED (never cached).
         """
         params = {"fabric_name": fabric, "mac": mac}
         tried: set[str] = set()
+        limited = False
         while True:
             candidates = [a for a in self._usable() if a.username not in tried]
             if not candidates:
-                reason = "every BCS account was rate-limited" if tried else "no usable BCS account"
-                return LeafPort(LookupKind.SKIPPED, detail=reason)
+                if limited:
+                    reason = "every BCS account was rate-limited"
+                else:
+                    reason = "no BCS account could log in" if tried else "no usable BCS account"
+                return LeafPort(LookupKind.SKIPPED, detail=reason, rate_limited=limited)
             account = min(candidates, key=lambda a: a.ready_at())
             wait = account.ready_at() - self._clock()
+            if not_after is not None and self._clock() + max(wait, 0.0) >= not_after:
+                detail = "lookup budget spent"
+                return LeafPort(LookupKind.SKIPPED, detail=detail, rate_limited=limited)
             if wait > 0:
                 await self._sleep(wait)
+                if account not in self._accounts or account.disabled:
+                    continue
             account.last_call = self._clock()
             self.lookups += 1
             try:
@@ -428,6 +542,7 @@ class BcsClient:
                 )
             if reply.status_code == 429:
                 self.rate_limited += 1
+                limited = True
                 account.cooldown_until = self._clock() + self._pacing.cooldown
                 account.interval = min(account.interval * self._pacing.growth, self._pacing.ceiling)
                 logger.warning(
@@ -481,9 +596,14 @@ class BcsClient:
             return InterfaceInfo(InterfaceKind.FAILED, {}, "no usable BCS account")
         params = {"fabric_name": fabric, "leaf_dn": leaf_dn, "interface": interface}
         try:
-            reply = await self._get(usable[0], _INTERFACE, params)
-        except _NoTokenError:
-            return InterfaceInfo(InterfaceKind.FAILED, {}, "the BCS account could not log in")
+            for account in sorted(usable, key=lambda a: a.token is None):
+                try:
+                    reply = await self._get(account, _INTERFACE, params)
+                    break
+                except _NoTokenError:
+                    continue
+            else:
+                return InterfaceInfo(InterfaceKind.FAILED, {}, "no BCS account could log in")
         except httpx.HTTPError as exc:
             return InterfaceInfo(
                 InterfaceKind.FAILED, {}, f"BCS request failed ({type(exc).__name__})"

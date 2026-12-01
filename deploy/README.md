@@ -653,13 +653,13 @@ Grafana-managed dashboards.
 `aci` in the **`server-scan`** chart (**off by default**) is a weekly CronJob `<release>-aci-map` (`python -m
 tools.collect_aci`, Mondays 01:17). It is not a collector: it annotates the Dell servers already collected. It maps
 every Dell server's NICs to Cisco ACI leaf ports: it reads each iDRAC's DellSwitchConnections over Redfish, resolves each switch-port MAC through the internal BCS REST
-API and writes an `aci` section onto the server. Each server whose `aci` changed gets one `ACI_CHANGED` event (ADR-0073).
+API and writes an `aci` section onto the server. Every write of a server's `aci` is one `ACI_CHANGED` event (ADR-0073).
 
 - **Secrets, all creatable from values.** `bcsAccounts` (`user1:pass1,user2:pass2` or a JSON list
   `[{"u":"user1","p":"pass1"}]`) renders into its **own** Secret `<release>-aci-credentials` as
   `INVENTORY_ACI_BCS_ACCOUNTS`, mounted only by this CronJob: the shared collector-credentials Secret is also
   mounted by the Route-exposed API pod (ADR-0060), so BCS passwords never go there. `aci.existingSecret` names a Secret
-  of yours with that key instead.
+  of yours with that key instead; only that key is read from it. A password containing `,` or `:` needs the JSON list.
 - **iDRAC login.** `aci.idracUsername` and `aci.idracPassword` are required and are the only login the job uses
   (`INVENTORY_ACI_IDRAC_*`, in `<release>-aci-credentials`); the collectors release's OpenManage one is never read.
   `aci.idracPort` is 443.
@@ -671,8 +671,12 @@ API and writes an `aci` section onto the server. Each server whose `aci` changed
   `INVENTORY_REDFISH_CA_BUNDLE`), both for this CronJob only.
 - **Time.** BCS is rate-limited, so `backoffLimit` is 0 (next week retries) and `activeDeadlineSeconds` is 43200 (a
   cold first run with one BCS account can take most of a night). `lookupBudgetSeconds` (36000) counts from the start of
-  the run and must stay at least an hour below `activeDeadlineSeconds` for the interface lookups and writes; the render
-  fails otherwise. `jobTtlSeconds` (604800, 7 days) keeps a finished Job and its log until the next run.
+  the run and must stay at least an hour below `activeDeadlineSeconds` so the remaining servers are still written; the
+  render fails otherwise. `jobTtlSeconds` (604800, 7 days) keeps a finished Job and its log until the next run.
+- **Rate limit.** When every BCS account answers 429 the job waits (70 s, 5 min, then 10 min) and retries the same
+  MAC instead of skipping it, logging `aci.waiting_for_rate_limit`; a user added to the Secret ends the wait. A first
+  scan can therefore stay active until the lookup budget is spent ("Run job" answers 409 meanwhile). What is left then
+  is looked up by the next run.
 - **Mapping.** `siteFabricMap` maps a site code to its ACI fabric (`bat-yam: Fabric-A`); a Dell server whose site is
   not in it is logged as an error and skipped. `excludeServers` (exact names or substrings) and `macFixups` (corrupted
   MAC -> true MAC, hand-verified) are optional; `idracConcurrency` (16), `interfaceCacheDays` (1) and
@@ -684,7 +688,16 @@ API and writes an `aci` section onto the server. Each server whose `aci` changed
   `--purge-interface-cache` drops the port answers. Without that, an entry is verified again after `macCacheDays`, or
   at once when its port answers with an error; link-down NICs are not verified (ADR-0073). `oc debug` runs outside
   `concurrencyPolicy`: check that no `aci-map` Job is active first.
-- **Logs.** Every line is an `aci.*` event: `aci.config_loaded` (no secrets), one `aci.phase_*_done` per phase with
+- **Changing credentials while it runs.** `aci.bcsAccounts`, `aci.idracUsername` and `aci.idracPassword` are mounted
+  as files and re-read: edit the values, let Argo sync, and a running job picks them up within a minute or two. With
+  `aci.existingSecret`, edit that Secret. A new or changed BCS user is logged in at once; a failure is an ERROR
+  naming the user (`aci.bcs_login_rejected` / `aci.bcs_login_failed`). A rejected user is not retried until its password
+  changes; another failure is retried no sooner than 70 s later. A changed iDRAC login matters only while the job
+  is still reading iDRACs (its first phase). Editing the chart-rendered Secret by hand may be reverted by Argo.
+- **Writes.** Each server is written as soon as it is resolved (fully cached ones first, 4 at once; then those with new
+  MACs, those with a port error and the due re-checks, one at a time), so the UI fills during a long run and a killed
+  Job keeps what it finished.
+- **Logs.** Every line is an `aci.*` event: `aci.config_loaded` (no secrets), one `aci.phase_*` line per phase with
   counts and seconds, `aci.mac_cache_changed` and `aci.mac_reverify_*` for cache checks, `aci.mac_lookup_progress` every
   25 never-seen lookups (done, total, ETA, budget left), and
   `aci.run_completed` with every count and `errors_by_kind`. An unmapped site, a failed iDRAC read and a failed write
@@ -905,45 +918,43 @@ Each run also
 writes its outcome onto the `Manager` document, which is what the
 `server_scan_collector_last_run_*` gauges above read.
 
-The `OPENMANAGE` run can also restart an iDRAC (never the host) whose server's every disk or every NIC reads
-UNKNOWN (ADR-0050); a host that is powered off is powered on first (not in maintenance). It is **report-only** until `collectors.ome.idracReset.reportOnly: false`: the collector
-log then carries `idrac_reset.not_sent` lines with `outcome=would_reset` (or `skipped_active_jobs` and the
-blocking job ids) and nothing is sent. `cooldownHours` (12) is the least time between restarts of one server and
-`maxPerRun` (10, `0` = off) the most a run does; each real attempt is an `IDRAC_RESET` event. It uses
-`bmcUsername`/`bmcPassword`, which then needs the Configure Manager privilege on every iDRAC.
-
 Every key but the required ones is read with a default, so the platform repo's `values.yaml` may omit them. Fill
 `siteFabricMap` before enabling: the job exits 2 (naming the variables) when it, `bcsUrl`, `bcsAccounts` or the iDRAC
 login is empty or `bcsUrl` is not https, 1 when no BCS account logs in or no Dell server could be scanned, and 0
 otherwise, per-server problems going to the log. A complete block, everything from values:
 
 ```yaml
-collectors:
-  ome:
-    bmcUsername: "idrac-reader"
-    bmcPassword: "..."
-  aci:
-    enabled: true
-    bcsUrl: "https://bcs.example.internal"
-    bcsAccounts: "user1:pass1,user2:pass2"   # or '[{"u":"user1","p":"pass1"},{"u":"user2","p":"pass2"}]'
-    bcsVerifyTls: true
-    bcsCaPem: |
-      -----BEGIN CERTIFICATE-----
-      ...the BCS CA...
-      -----END CERTIFICATE-----
-    idracVerifyTls: true
-    idracCaPem: |
-      -----BEGIN CERTIFICATE-----
-      ...the iDRAC CA...
-      -----END CERTIFICATE-----
-    siteFabricMap:
-      bat-yam: Fabric-A
-      tlv: Fabric-B
-    excludeServers: ["gpu-01", "-lab-"]
-    macFixups:
-      "38:aa:09:dc:1b:": "38:aa:09:dc:1b:aa"
-    logLevel: ""                              # DEBUG while investigating a run
+aci:                                          # top level of the server-scan chart, not under collectors
+  enabled: true
+  bcsUrl: "https://bcs.example.internal"
+  bcsAccounts: "user1:pass1,user2:pass2"      # or '[{"u":"user1","p":"pass1"},{"u":"user2","p":"pass2"}]'
+  bcsVerifyTls: true
+  bcsCaPem: |
+    -----BEGIN CERTIFICATE-----
+    ...the BCS CA...
+    -----END CERTIFICATE-----
+  idracUsername: "idrac-reader"
+  idracPassword: "..."
+  idracVerifyTls: true
+  idracCaPem: |
+    -----BEGIN CERTIFICATE-----
+    ...the iDRAC CA...
+    -----END CERTIFICATE-----
+  siteFabricMap:
+    bat-yam: Fabric-A
+    tlv: Fabric-B
+  excludeServers: ["gpu-01", "-lab-"]
+  macFixups:
+    "38:aa:09:dc:1b:": "38:aa:09:dc:1b:aa"
+  logLevel: ""                                # DEBUG while investigating a run
 ```
+
+The `OPENMANAGE` run can also restart an iDRAC (never the host) whose server's every disk or every NIC reads
+UNKNOWN (ADR-0050); a host that is powered off is powered on first (not in maintenance). It is **report-only** until `collectors.ome.idracReset.reportOnly: false`: the collector
+log then carries `idrac_reset.not_sent` lines with `outcome=would_reset` (or `skipped_active_jobs` and the
+blocking job ids) and nothing is sent. `cooldownHours` (12) is the least time between restarts of one server and
+`maxPerRun` (10, `0` = off) the most a run does; each real attempt is an `IDRAC_RESET` event. It uses
+`bmcUsername`/`bmcPassword`, which then needs the Configure Manager privilege on every iDRAC.
 
 Pruning servers a manager stopped listing (`python -m tools.prune_servers`,
 ADR-0037) is the `collectors.prune` CronJob, **off by default**

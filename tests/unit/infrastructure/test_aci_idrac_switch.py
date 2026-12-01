@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from types import TracebackType
 from typing import Any, Self
 
 from app.infrastructure.aci.idrac_switch import SWITCH_CONNECTIONS, IdracSwitchReader
+from app.infrastructure.logging import configure_logging
 from app.infrastructure.providers.redfish.client import RedfishClient, RedfishProtocolError
 from app.infrastructure.providers.redfish.targets import RedfishCredential, RedfishTarget
 
@@ -101,3 +103,9 @@ async def test_a_body_without_members_is_a_failed_reading() -> None:
     reading = await _reader(_FakeClient({"error": "busy"}), []).read("10.0.0.1")
 
     assert reading.connections is None
+
+
+def test_debug_logging_never_includes_the_http_header_trace() -> None:
+    configure_logging(level="DEBUG", service_name="s", environment="development")
+
+    assert not logging.getLogger("httpcore.http11").isEnabledFor(logging.DEBUG)

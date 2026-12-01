@@ -134,6 +134,7 @@ async def test_every_account_429_skips_the_lookup() -> None:
 
     assert answer.kind is LookupKind.SKIPPED
     assert "rate-limited" in (answer.detail or "")
+    assert answer.rate_limited is True
     await client.aclose()
 
 
@@ -389,3 +390,49 @@ def test_verify_off_is_false_and_on_is_a_context(tmp_path: Path) -> None:
     assert isinstance(build_verify(verify_tls=True, ca_bundle=""), ssl.SSLContext)
     with pytest.raises(OSError):
         build_verify(verify_tls=True, ca_bundle=str(tmp_path / "missing.pem"))
+
+
+async def test_pacing_that_would_pass_the_deadline_sends_nothing() -> None:
+    clock = _Clock()
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/Login/getAuth":
+            return _login_ok(request)
+        sent.append(request.url.params["mac"])
+        return httpx.Response(200, json={"leaf": "Leaf-101", "port": "1/36"})
+
+    client = _client(handler, [("u1", "p1")], clock)
+    await client.login()
+    await client.leaf_port("Fabric-A", "m1")
+
+    # The account is ready again in 19 s; only 10 s are left.
+    answer = await client.leaf_port("Fabric-A", "m2", clock.now + 10)
+
+    assert sent == ["m1"]
+    assert answer.kind is LookupKind.SKIPPED
+    assert answer.detail == "lookup budget spent"
+    assert clock.slept == []
+
+
+async def test_a_failed_token_renewal_rotates_on_and_keeps_the_rate_limit_flag() -> None:
+    logins: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/Login/getAuth":
+            user = json.loads(request.content)["username"]
+            logins.append(user)
+            if user == "u2" and logins.count("u2") > 1:
+                return httpx.Response(200, json={"answer": "false"})
+            return httpx.Response(200, json={"answer": f"jwt-{user}"})
+        if _user(request) == "u1":
+            return httpx.Response(429, text="rate limited")
+        return httpx.Response(401, json={"message": "Error decoding token"})
+
+    client = _client(handler, [("u1", "p1"), ("u2", "p2")], _Clock())
+    await client.login()
+
+    answer = await client.leaf_port("Fabric-A", "m1")
+
+    assert answer.kind is LookupKind.SKIPPED
+    assert answer.rate_limited is True

@@ -2045,13 +2045,18 @@ as it returns; no new chunk starts after `runBudgetSeconds`. The job never build
 ## ACI leaf-port map (ADR-0073)
 
 `tools.collect_aci` (server-scan chart CronJob `aci-map`, weekly, off by default) is a job, not a collector: no
-provider, no `IngestService`. `AciMappingService` (`app.application.services.aci_mapping`) takes every Dell
+provider, no `IngestService`. Every iDRAC is read first. Each server is then written as soon as
+it is resolved: fully cached ones first (4 at once), then one at a time those with new MACs, those with a cached port
+that errors, and the due cache re-checks, so a long run shows results as it goes. The BCS
+accounts and iDRAC login are re-read from `INVENTORY_ACI_CREDENTIALS_DIR` while it runs
+(`app.infrastructure.aci.credentials`). `AciMappingService` (`app.application.services.aci_mapping`) takes every Dell
 (`MongoServerRepository.aci_targets`) minus `INVENTORY_ACI_EXCLUDE_SERVERS`, maps its site to a fabric through
 `INVENTORY_ACI_SITE_FABRIC_MAP` only (unmapped = logged, skipped), reads each iDRAC's `DellSwitchConnections` with the
 job's own iDRAC login (`app.infrastructure.aci.idrac_switch`, `INVENTORY_ACI_IDRAC_CONCURRENCY` at once), repairs
 known MAC corruptions (`app.domain.services.aci.mac_candidates`), resolves each switch-port MAC through the MAC cache
 and then BCS `/leaf_port_by_mac` (`app.infrastructure.aci.bcs_client`: one JWT and pacing state per account, a 429
-rotates to the next one, within `INVENTORY_ACI_LOOKUP_BUDGET_SECONDS`), and reads each resolved port's AEP, policy,
+rotates to the next one, and when all are limited the job waits and retries the MAC, within
+`INVENTORY_ACI_LOOKUP_BUDGET_SECONDS`), and reads each resolved port's AEP, policy,
 bindings and neighbours from `/interface_info` (cached `INVENTORY_ACI_INTERFACE_CACHE_DAYS`). Caches are
 `aci_mac_cache` and `aci_interface_cache` (`app.infrastructure.mongodb.aci_cache_repository`), successes only. A MAC
 older than `INVENTORY_ACI_MAC_CACHE_DAYS` (spread, `mac_is_due`), or whose port errors, is looked up again (link-down NICs excepted); the

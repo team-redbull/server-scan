@@ -123,5 +123,8 @@ def configure_logging(*, level: str, service_name: str, environment: str) -> Non
     root_logger.handlers = [handler]
     root_logger.setLevel(level)
 
+    # Its DEBUG trace prints response headers, a Redfish session's X-Auth-Token included.
+    logging.getLogger("httpcore").setLevel(logging.INFO)
+
     # Redundant with `RequestContextMiddleware`'s one line per request.
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
