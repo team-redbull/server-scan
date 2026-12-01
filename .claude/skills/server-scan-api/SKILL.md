@@ -44,6 +44,7 @@ token, everything works except events, which answer `403`.
 |---|---|
 | Servers matching vendor / site / health / role / cluster | `GET /api/v1/servers` with filters (below) |
 | Free-text find by part of a name, serial or model | `GET /api/v1/servers?search=<text>` |
+| Servers on a leaf switch or switch-port MAC (Dell) | `GET /api/v1/servers?search=leaf-625` (or the MAC) |
 | Counts or group-bys across the whole fleet (per site, per health) | `GET /api/v1/sites` first; for anything else `GET /api/v1/servers/rows`, then `jq` |
 | One server in full detail (hardware, NICs, BMC, health reasons) | `GET /api/v1/servers/{id}` (id comes from a list result) |
 | The physical server (and CPU) a KubeVirt VM runs on | `GET /api/v1/servers/{id}/vm-host` |
@@ -101,7 +102,7 @@ api /api/v1/sites | jq '.items[] | {site_id, total, by_health}'
 `/servers/rows` returns the whole fleet (~190 KB gzipped) in one response with flat fields
 (`name, vendor, server_type (physical|vm), model, site_id, health, health_reasons[] ({severity, message, policy_key,
 policy_name}: the fired policies), installation_type, openshift_state, cluster_name,
-mce_name, bmc_host, serial, macs, maintenance, reservation, stale, reachable, warranty_found, warranty_expires_on`,
+mce_name, bmc_host, serial, macs, leaves, aci_macs, maintenance, reservation, stale, reachable, warranty_found, warranty_expires_on`,
 plus `warranty_expiring_days` on the response). Prefer it for
 grouping, counting or filtering on a field the list endpoint lacks.
 

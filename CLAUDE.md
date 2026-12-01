@@ -303,7 +303,11 @@ long form of each entry is in the 2026-09-13 archive.
   it resolves it and re-reads its credentials from mounted files (never move them back to `envFrom` or a `subPath`): revision CAS,
   skipped when unchanged; `IngestService` carries it forward and "Fetch now"/`/servers/available` never re-read it (the BCS
   lookup is rate-limited per account). A server's fabric comes only from `INVENTORY_ACI_SITE_FABRIC_MAP`; unmapped = skipped.
-  The MAC cache is re-verified by age (90 d, spread) and on a port error; keep the interface cache's TTL below the week.
+  The MAC cache is re-verified by age (90 d, spread) and on a port error. Port details are never cached; the `interface` argument is the port whole (`1/5`, never `5`), and each
+  lookup opens a new connection with no cookies (the BCS limit is per pod). A hosted-cluster Dell server with a NIC
+  port known to be access is CRITICAL (`network.not_trunk`). **A release older than ADR-0073's 2026-12-01 update fails
+  a server's whole ingest on a policy metric it does not know: upgrade the collectors release before server-scan for it**
+  (newer ones skip and log the policy).
 - **`GET /servers/{id}` is cached per that server's revision, so it never embeds another document.** A VM's host
   (ADR-0059) is resolved by the uncached `GET /servers/{id}/vm-host`; the detail carries only `vm_host`'s names.
 - **Every call on the login path has a timeout, and a 503 says why** (ADR-0042). ldap3's sync
@@ -487,15 +491,12 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-12-01 — the ACI job writes server by server and re-reads its credentials (ADR-0073 update).**
-Moved to `docs/notes/session-log.md`: the ACI job's move to the `server-scan` chart (released as 7.3.1).
+**2026-12-01 — fixes from the first live ACI run (7.4.0), ADR-0073 live-run update.**
+Moved to `docs/notes/session-log.md`: server-by-server writes and live credential reload (PR #50, released as 7.4.0).
 
-**Branch `feat/aci-per-server-writes`.** `AciMappingService` writes each server as soon as it is resolved. The CronJob
-mounts its credentials as files (`INVENTORY_ACI_CREDENTIALS_DIR`), so a BCS user added mid-run is picked up; every
-failed BCS login is ERROR, rejected or retried only after a cooldown. A rate limit on every account is waited out
-(70 s, 300 s, 600 s) instead of skipping the MAC. Reviewed by Codex and four agents; their
-findings are fixed (ADR-0073 update). `httpcore` is pinned to INFO: its DEBUG trace printed Redfish session tokens.
+**Branch `fix/aci-first-live-run` (one PR, awaiting the operator's go-ahead to open it).** Plain ports sent whole,
+new connection per lookup, 36 s gap, one retry, interface cache gone (drop `aci_interface_cache` by hand);
+`/mac_location` fallback for iDRACs with no switch-connection view; `network.not_trunk`; search by leaf/switch MAC.
 
-**Open:** BCS is unverified live (the first live run hit the rate limit; watch `aci.bcs_rate_limited` and `aci.waiting_for_rate_limit`). **Next, agreed
-with the operator:** a live Dell recheck on refresh and `/servers/available` (iDRAC plus `/interface_info` only, never
-`/leaf_port_by_mac`) and a CRITICAL health policy for a `HOSTED_CLUSTER` server with any linked NIC in `access` mode.
+**Next, agreed with the operator:** the live recheck on refresh and `/servers/available` (iDRAC + `/interface_info`,
+never a rate-limited lookup).

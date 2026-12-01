@@ -1,7 +1,8 @@
 """Client for the BCS backend that fronts the ACI controllers (ADR-0073).
 
 `/leaf_port_by_mac` is rate-limited per username (10/min, 50/h, per backend pod), so each account
-keeps its own JWT, pacing interval and cooldown; a 429 rotates to the next ready account, and
+keeps its own JWT, pacing interval and cooldown. Each lookup opens a new connection with no
+cookies, because the limit is counted per BCS pod; a 429 rotates to the next ready account, and
 a 429 from all of them is reported as `rate_limited` for the job to wait out.
 `/interface_info` is not limited. A token expiry is a 401 with `Error decoding token`; it is
 recognized by that body whatever the status code, and the account logs in again once.
@@ -27,6 +28,7 @@ from app.domain.services.aci import (
     InterfaceKind,
     LeafPort,
     LookupKind,
+    interface_arg,
     is_interface_data,
 )
 
@@ -35,6 +37,7 @@ logger = structlog.get_logger(__name__)
 _LOGIN = "/Login/getAuth"
 _LEAF_PORT = "/leaf_port_by_mac"
 _INTERFACE = "/interface_info"
+_MAC_LOCATION = "/mac_location"
 _MAX_BODY_BYTES = 1024 * 1024
 _MAX_NAME = 500
 _PORT = re.compile(r"^(eth(ernet)?)?\d+(/\d+){1,2}$", re.IGNORECASE)
@@ -67,8 +70,8 @@ class Pacing:
         cooldown (float): Seconds an account rests after a 429.
     """
 
-    start: float = 20.0
-    floor: float = 15.0
+    start: float = 36.0
+    floor: float = 36.0
     ceiling: float = 90.0
     growth: float = 1.6
     shrink: float = 0.95
@@ -95,7 +98,7 @@ class _Account:
 
     username: str
     password: str = field(repr=False)
-    interval: float = 20.0
+    interval: float = 36.0
     last_call: float | None = None
     cooldown_until: float = 0.0
     token: str | None = field(default=None, repr=False)
@@ -228,6 +231,7 @@ def build_verify(*, verify_tls: bool, ca_bundle: str) -> ssl.SSLContext | bool:
 
 
 _MAX_BAD_LOGINS = 3
+_RETRY_SECONDS = 10.0
 
 
 class BcsClient:
@@ -255,7 +259,7 @@ class BcsClient:
             verify_tls (bool): Verify the certificate.
             timeout_seconds (float): Per-request timeout.
             ca_bundle (str): A PEM file to trust when verifying (BCS is self-signed), or "".
-            pacing (Pacing | None): Rate-limit timing; the defaults are what the estate tolerates.
+            pacing (Pacing | None): Rate-limit timing; default 36 s between one account's lookups.
             transport (httpx.AsyncBaseTransport | None): A test seam.
             clock (Callable[[], float]): Monotonic clock, a test seam.
             sleep (Callable[[float], Awaitable[None]]): Sleep, a test seam.
@@ -276,12 +280,18 @@ class BcsClient:
         self._sleep = sleep
         if not verify_tls:
             logger.warning("aci.bcs_tls_unverified", reason="INVENTORY_ACI_BCS_VERIFY_TLS is off")
-        self._http = httpx.AsyncClient(
-            base_url=base_url.rstrip("/"),
-            verify=build_verify(verify_tls=verify_tls, ca_bundle=ca_bundle),
-            timeout=timeout_seconds,
-            transport=transport,
-            follow_redirects=False,
+        verify = build_verify(verify_tls=verify_tls, ca_bundle=ca_bundle)
+        options: dict[str, Any] = {
+            "base_url": base_url.rstrip("/"),
+            "verify": verify,
+            "timeout": timeout_seconds,
+            "transport": transport,
+            "follow_redirects": False,
+        }
+        self._http = httpx.AsyncClient(**options)
+        # The limit is counted per BCS pod: a connection kept (or a route cookie) pins one pod.
+        self._lookup_http = httpx.AsyncClient(
+            **options, limits=httpx.Limits(max_keepalive_connections=0)
         )
         self.lookups = 0
         self.rate_limited = 0
@@ -290,6 +300,7 @@ class BcsClient:
     async def aclose(self) -> None:
         """Close the HTTP client."""
         await self._http.aclose()
+        await self._lookup_http.aclose()
 
     async def _send(self, method: str, path: str, **kwargs: Any) -> _Reply:
         """
@@ -304,7 +315,11 @@ class BcsClient:
             _Reply: The status and the capped body.
         """
         started = self._clock()
-        async with self._http.stream(method, path, **kwargs) as response:
+        http = self._http
+        if path in (_LEAF_PORT, _MAC_LOCATION):
+            http = self._lookup_http
+            http.cookies.clear()
+        async with http.stream(method, path, **kwargs) as response:
             chunks: list[bytes] = []
             size = 0
             async for chunk in response.aiter_bytes():
@@ -488,6 +503,29 @@ class BcsClient:
             "GET", path, params=params, headers={"Authorization": f"Bearer {account.token}"}
         )
 
+    def _retry_fits(self, not_after: float | None) -> bool:
+        """
+        Whether the wait before a retry ends inside the caller's time limit.
+
+        Args:
+            not_after (float | None): The `clock` time no request may be sent past.
+
+        Returns:
+            bool: True with no limit, or with room for the wait.
+        """
+        return not_after is None or self._clock() + _RETRY_SECONDS < not_after
+
+    async def _before_retry(self, path: str, cause: str) -> None:
+        """
+        Wait before the one retry of a temporary BCS failure.
+
+        Args:
+            path (str): The endpoint.
+            cause (str): What failed.
+        """
+        logger.warning("aci.bcs_retry", path=path, cause=cause, wait_seconds=_RETRY_SECONDS)
+        await self._sleep(_RETRY_SECONDS)
+
     def _usable(self) -> list[_Account]:
         """
         The accounts not disabled by a rejected login.
@@ -509,9 +547,48 @@ class BcsClient:
         Returns:
             LeafPort: RESOLVED, MISS (the fabric's own answer), or SKIPPED (never cached).
         """
-        params = {"fabric_name": fabric, "mac": mac}
+        return await self._paced_lookup(
+            _LEAF_PORT, {"fabric_name": fabric, "mac": mac}, self._leaf_port_result, not_after
+        )
+
+    async def mac_location(self, fabric: str, mac: str, not_after: float | None = None) -> LeafPort:
+        """
+        Where the fabric learned a server's own MAC; same limit and pacing as `leaf_port`.
+
+        Args:
+            fabric (str): The ACI fabric name.
+            mac (str): The server NIC's MAC, colon-separated.
+            not_after (float | None): Monotonic time no lookup is sent at or after.
+
+        Returns:
+            LeafPort: RESOLVED with a port or a VPC name, MISS when not learned, or SKIPPED.
+        """
+        return await self._paced_lookup(
+            _MAC_LOCATION, {"fabric_name": fabric, "mac": mac}, self._location_result, not_after
+        )
+
+    async def _paced_lookup(
+        self,
+        path: str,
+        params: dict[str, str],
+        read: Callable[[_Reply], LeafPort],
+        not_after: float | None,
+    ) -> LeafPort:
+        """
+        Send one rate-limited lookup, paced and rotated across accounts.
+
+        Args:
+            path (str): The endpoint.
+            params (dict[str, str]): Its query.
+            read (Callable[[_Reply], LeafPort]): Reads a non-429 answer.
+            not_after (float | None): Monotonic time no lookup is sent at or after.
+
+        Returns:
+            LeafPort: The answer.
+        """
         tried: set[str] = set()
         limited = False
+        retried = False
         while True:
             candidates = [a for a in self._usable() if a.username not in tried]
             if not candidates:
@@ -532,14 +609,26 @@ class BcsClient:
             account.last_call = self._clock()
             self.lookups += 1
             try:
-                reply = await self._get(account, _LEAF_PORT, params)
+                reply = await self._get(account, path, params)
             except _NoTokenError:
                 tried.add(account.username)
                 continue
             except httpx.HTTPError as exc:
+                if (
+                    not retried
+                    and isinstance(exc, httpx.TransportError)
+                    and self._retry_fits(not_after)
+                ):
+                    retried = True
+                    await self._before_retry(path, type(exc).__name__)
+                    continue
                 return LeafPort(
                     LookupKind.SKIPPED, detail=f"BCS request failed ({type(exc).__name__})"
                 )
+            if reply.status_code >= 500 and not retried and self._retry_fits(not_after):
+                retried = True
+                await self._before_retry(path, f"HTTP {reply.status_code}")
+                continue
             if reply.status_code == 429:
                 self.rate_limited += 1
                 limited = True
@@ -554,7 +643,7 @@ class BcsClient:
                 tried.add(account.username)
                 continue
             account.interval = max(account.interval * self._pacing.shrink, self._pacing.floor)
-            return self._leaf_port_result(reply)
+            return read(reply)
 
     @staticmethod
     def _leaf_port_result(reply: _Reply) -> LeafPort:
@@ -579,35 +668,79 @@ class BcsClient:
         logger.debug("aci.bcs_unrecognized", status=reply.status_code, body=reply.text[:200])
         return LeafPort(LookupKind.SKIPPED, detail=reply.describe())
 
-    async def interface_info(self, fabric: str, leaf_dn: str, interface: str) -> InterfaceInfo:
+    @staticmethod
+    def _location_result(reply: _Reply) -> LeafPort:
+        """
+        Read a `/mac_location` answer, whose `port` is a physical port or a VPC policy name.
+
+        Args:
+            reply (_Reply): A non-429 reply.
+
+        Returns:
+            LeafPort: RESOLVED, MISS with the fabric's error, else SKIPPED.
+        """
+        if reply.token_error:
+            return LeafPort(LookupKind.SKIPPED, detail="BCS kept refusing the token")
+        body = reply.json()
+        if reply.status_code == 200 and isinstance(body, dict):
+            leaf, port = body.get("leaf"), body.get("port")
+            if isinstance(leaf, str) and leaf and isinstance(port, str) and port.strip():
+                name = leaf[:_MAX_NAME]
+                if _PORT.match(port):
+                    return LeafPort(LookupKind.RESOLVED, leaf=name, port=interface_arg(port))
+                return LeafPort(LookupKind.RESOLVED, leaf=name, vpc=port.strip()[:_MAX_NAME])
+            if isinstance(body.get("error"), str):
+                return LeafPort(LookupKind.MISS, detail=body["error"][:_MAX_NAME])
+        logger.debug("aci.bcs_unrecognized", status=reply.status_code, body=reply.text[:200])
+        return LeafPort(LookupKind.SKIPPED, detail=reply.describe())
+
+    async def interface_info(
+        self, fabric: str, leaf_dn: str, interface: str, not_after: float | None = None
+    ) -> InterfaceInfo:
         """
         Read one leaf port's AEP, policy, bindings, optic and neighbours (not rate-limited).
 
         Args:
             fabric (str): The ACI fabric name.
             leaf_dn (str): `topology/pod-<N>/node-<id>`.
-            interface (str): `36`, or a breakout `1/5/4`.
+            interface (str): `1/36`, a breakout `1/5/4` or a FEX `112/1/39`.
+            not_after (float | None): The `clock` time no retry may be sent past.
 
         Returns:
             InterfaceInfo: OK with data, ERROR with the fabric's text, or FAILED (never cached).
         """
-        usable = self._usable()
-        if not usable:
-            return InterfaceInfo(InterfaceKind.FAILED, {}, "no usable BCS account")
         params = {"fabric_name": fabric, "leaf_dn": leaf_dn, "interface": interface}
-        try:
-            for account in sorted(usable, key=lambda a: a.token is None):
-                try:
-                    reply = await self._get(account, _INTERFACE, params)
-                    break
-                except _NoTokenError:
+        retried = False
+        while True:
+            usable = self._usable()
+            if not usable:
+                return InterfaceInfo(InterfaceKind.FAILED, {}, "no usable BCS account")
+            try:
+                for account in sorted(usable, key=lambda a: a.token is None):
+                    try:
+                        reply = await self._get(account, _INTERFACE, params)
+                        break
+                    except _NoTokenError:
+                        continue
+                else:
+                    return InterfaceInfo(InterfaceKind.FAILED, {}, "no BCS account could log in")
+            except httpx.HTTPError as exc:
+                if (
+                    not retried
+                    and isinstance(exc, httpx.TransportError)
+                    and self._retry_fits(not_after)
+                ):
+                    retried = True
+                    await self._before_retry(_INTERFACE, type(exc).__name__)
                     continue
-            else:
-                return InterfaceInfo(InterfaceKind.FAILED, {}, "no BCS account could log in")
-        except httpx.HTTPError as exc:
-            return InterfaceInfo(
-                InterfaceKind.FAILED, {}, f"BCS request failed ({type(exc).__name__})"
-            )
+                return InterfaceInfo(
+                    InterfaceKind.FAILED, {}, f"BCS request failed ({type(exc).__name__})"
+                )
+            if reply.status_code >= 500 and not retried and self._retry_fits(not_after):
+                retried = True
+                await self._before_retry(_INTERFACE, f"HTTP {reply.status_code}")
+                continue
+            break
         if reply.token_error:
             return InterfaceInfo(InterfaceKind.FAILED, {}, "BCS kept refusing the token")
         body = reply.json()

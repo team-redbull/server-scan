@@ -359,6 +359,7 @@ class TestManagerScopedDefaults:
             "UCS fabric paths down (critical)",
             "No RAID 1 configured for the OS",
             "Only one network link up",
+            "Server ports are not in trunk",
             "Profile deployment failed",
             "Virtual drive degraded",
             "Drive missing",

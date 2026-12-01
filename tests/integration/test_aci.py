@@ -1,9 +1,8 @@
-"""`Server.aci` in real Mongo: job targets, CAS write, caches, ingest carry-forward (ADR-0073)."""
+"""`Server.aci` in real Mongo: job targets, CAS write, MAC cache, carry-forward (ADR-0073)."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, AsyncIterator
-from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -12,17 +11,16 @@ from app.application.services.ingest import IngestService
 from app.domain.models.aci import AciNic, AciNicStatus, ServerAci
 from app.domain.models.server import Server
 from app.domain.ports.provider import ProviderServer, ServerIdentity, ServerInventoryProvider
+from app.domain.services.search_tokens import build_search_tokens
 from app.domain.value_objects.site import site_catalog
 from app.infrastructure.mongodb import MongoClientHolder
 from app.infrastructure.mongodb.aci_cache_repository import MongoAciCacheRepository
 from app.infrastructure.mongodb.indexes import (
-    ACI_INTERFACE_CACHE_COLLECTION,
     ACI_MAC_CACHE_COLLECTION,
 )
 from app.infrastructure.mongodb.manager_repository import MongoManagerRepository
 from app.infrastructure.mongodb.server_repository import MongoServerRepository
 from app.infrastructure.mongodb.site_repository import MongoSiteRepository
-from app.utils.timeutil import utcnow
 
 pytestmark = pytest.mark.integration
 
@@ -123,7 +121,7 @@ async def _all(mongo: MongoClientHolder) -> list[Server]:
 
 
 async def _seed_with_aci(mongo: MongoClientHolder) -> Server:
-    """Ingest one Dell server, then write `_ACI` onto it the way the job does."""
+    """Ingest one Dell server, then write `_ACI` and its search tokens the way the job does."""
     await _service(mongo).ingest(_Provider(_record()))
     [server] = await _all(mongo)
     assert await _repo(mongo).set_aci(
@@ -131,17 +129,21 @@ async def _seed_with_aci(mongo: MongoClientHolder) -> Server:
     )
     [stored] = await _all(mongo)
     assert stored.aci == _ACI
+    expected = stored.revision
+    stored.search_tokens = build_search_tokens(stored)
+    stored.revision += 1
+    await _repo(mongo).upsert_with_revision_check(stored, expected_revision=expected)
     return stored
 
 
 @pytest.fixture
 async def aci_caches(mongo_holder: MongoClientHolder) -> AsyncIterator[MongoAciCacheRepository]:
-    for name in (ACI_MAC_CACHE_COLLECTION, ACI_INTERFACE_CACHE_COLLECTION):
+    for name in (ACI_MAC_CACHE_COLLECTION,):
         await mongo_holder.db[name].delete_many({})
     try:
         yield MongoAciCacheRepository(mongo_holder)
     finally:
-        for name in (ACI_MAC_CACHE_COLLECTION, ACI_INTERFACE_CACHE_COLLECTION):
+        for name in (ACI_MAC_CACHE_COLLECTION,):
             await mongo_holder.db[name].delete_many({})
 
 
@@ -221,37 +223,6 @@ async def test_the_mac_cache_round_trips(aci_caches: MongoAciCacheRepository) ->
         "Fabric-BAT|8c:44:a5:c1:af:51": ("Leaf-201", "1/5/4"),
     }
     assert all(resolved_at for _, _, resolved_at in cached.values())
-
-
-async def test_the_interface_cache_honours_its_max_age(
-    mongo_holder: MongoClientHolder, aci_caches: MongoAciCacheRepository
-) -> None:
-    fresh_key = "Fabric-TLV|topology/pod-1/node-101|eth1/36"
-    old_key = "Fabric-TLV|topology/pod-1/node-102|eth1/37"
-    await aci_caches.put_interface(fresh_key, {"speed": "25G"})
-    await mongo_holder.db[ACI_INTERFACE_CACHE_COLLECTION].insert_one(
-        {
-            "_id": old_key,
-            "data": {"speed": "10G"},
-            "cached_at": (utcnow() - timedelta(days=8)).isoformat(),
-        }
-    )
-
-    assert await aci_caches.interface_map(timedelta(days=7)) == {fresh_key: {"speed": "25G"}}
-    assert set(await aci_caches.interface_map(timedelta(days=30))) == {fresh_key, old_key}
-
-
-async def test_purging_the_interface_cache_counts_and_keeps_the_mac_cache(
-    aci_caches: MongoAciCacheRepository,
-) -> None:
-    await aci_caches.put_mac("Fabric-TLV|8c:44:a5:c1:af:50", "Leaf-101", "1/36")
-    for port in ("eth1/1", "eth1/2", "eth1/3"):
-        await aci_caches.put_interface(f"Fabric-TLV|topology/pod-1/node-101|{port}", {})
-
-    assert await aci_caches.purge_interfaces() == 3
-    assert await aci_caches.interface_map(timedelta(days=7)) == {}
-    assert await aci_caches.purge_interfaces() == 0
-    assert len(await aci_caches.mac_map()) == 1
 
 
 async def test_a_changed_collection_keeps_aci(mongo_holder: MongoClientHolder) -> None:

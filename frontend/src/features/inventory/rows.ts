@@ -189,7 +189,7 @@ export interface SearchMatcher {
   error: string | null;
 }
 
-/** The text fields a search looks at, lowercased; MACs are separate. */
+/** The text fields a search looks at, lowercased; MACs are separate (`searchMacs`). */
 function searchFields(row: ServerRow): string[] {
   const fields = [
     row.name,
@@ -202,8 +202,15 @@ function searchFields(row: ServerRow): string[] {
     // The MCE an install is headed for, so searching that cluster finds the
     // machines going to it — not only the ones already installed there.
     row.reservation.mce_cluster,
+    // The ACI leaf switches it is cabled to, so `leaf-625` finds their servers.
+    ...(row.leaves ?? []),
   ];
   return fields.flatMap((f) => (f ? [f.toLowerCase()] : []));
+}
+
+/** The server's own MACs and the MACs the ACI job looked up (switch port or NIC). */
+function searchMacs(row: ServerRow): string[] {
+  return [...row.macs, ...(row.aci_macs ?? [])];
 }
 
 /**
@@ -242,7 +249,7 @@ export function parseSearch(query: string): SearchMatcher {
     return {
       test: (row) =>
         searchFields(row).some((f) => pattern.test(f)) ||
-        row.macs.some((mac) => pattern.test(mac)),
+        searchMacs(row).some((mac) => pattern.test(mac)),
       error: null,
     };
   }
@@ -256,7 +263,7 @@ export function parseSearch(query: string): SearchMatcher {
   return {
     test: (row) =>
       searchFields(row).some((f) => matches(f, q)) ||
-      row.macs.some(
+      searchMacs(row).some(
         (mac) =>
           matches(mac, q) ||
           (bare !== null && matches(mac.replace(/:/g, ""), bare)),
@@ -268,8 +275,8 @@ export function parseSearch(query: string): SearchMatcher {
 /**
  * Keep the rows the search box text matches (see `parseSearch` for the
  * three syntaxes) over name, model, serial, vendor, site, installation
- * type, BMC host, MACs and a reservation's MCE; a hex-looking query also
- * matches MACs bare.
+ * type, BMC host, MACs, ACI leaf names, switch-port MACs and a reservation's
+ * MCE; a hex-looking query also matches MACs bare.
  *
  * Args:
  *   rows (ServerRow[]): The rows to search.

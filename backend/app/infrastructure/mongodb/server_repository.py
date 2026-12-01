@@ -129,6 +129,9 @@ _ROW_PROJECTION: dict[str, int] = {
     "reachable": 1,
     "network.bmc.host": 1,
     "network.interfaces.mac": 1,
+    "aci.nics.leaf": 1,
+    "aci.nics.switch_port_mac": 1,
+    "aci.nics.server_mac": 1,
 }
 
 

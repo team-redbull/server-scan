@@ -157,6 +157,9 @@ export interface ServerRow {
   serial: string | null;
   bmc_host: string | null;
   macs: string[];
+  /** ACI leaf names and looked-up MACs (Dell, scanned by the ACI job), for search. */
+  leaves?: string[];
+  aci_macs?: string[];
   /** ADR-0070: null = never looked up (a VM, no serial); false = no warranty document. */
   warranty_found?: boolean | null;
   /** The warranty's end date (`YYYY-MM-DD`); null with `warranty_found` = the date was not read. */
@@ -181,13 +184,21 @@ export interface Warranty {
   expires_on: string | null;
 }
 
-export type AciNicStatus = "ok" | "link_down" | "unresolved" | "interface_error";
+export type AciNicStatus =
+  | "ok"
+  | "link_down"
+  | "unresolved"
+  | "interface_error"
+  | "vpc_dual_homed"
+  | "mac_not_learned";
 
 /** One Dell NIC's ACI leaf port; text fields are the fabric's own words, sentences included. */
 export interface AciNic {
   nic_fqdd: string;
   switch_port_mac: string | null;
   switch_port_label: string | null;
+  /** The NIC's own MAC, only where the iDRAC cannot name the switch port. */
+  server_mac?: string | null;
   leaf: string | null;
   leaf_dn: string | null;
   port: string | null;

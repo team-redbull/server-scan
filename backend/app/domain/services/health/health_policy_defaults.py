@@ -490,6 +490,28 @@ def default_system_policies() -> list[HealthPolicy]:
         updated_at=now,
     )
 
+    not_trunk = HealthPolicy(
+        id=new_id("health_policy"),
+        name="Server ports are not in trunk",
+        description=(
+            "Fires on a Dell hosted-cluster server with a NIC port whose ACI leaf port is in "
+            "access mode (its AEP name contains 'access'). A port whose mode was not read is not "
+            "judged, and the iDRAC port is ignored (docs/adr/0073)."
+        ),
+        policy_key="network.not_trunk",
+        category="network",
+        severity=HealthSeverity.CRITICAL,
+        condition=Condition(metric="network.aci_access_port_count", operator="GT", value=0),
+        evidence=[EvidenceField(key="ports", metric="network.aci_access_ports")],
+        message_template="server ports are not in trunk: {ports}",
+        scope=PolicyScope(vendor=Vendor.DELL.value),
+        source="SYSTEM_DEFAULT",
+        priority=100,
+        system=True,
+        created_at=now,
+        updated_at=now,
+    )
+
     failed_gpu = HealthPolicy(
         id=new_id("health_policy"),
         name="GPU failed",
@@ -705,6 +727,7 @@ def default_system_policies() -> list[HealthPolicy]:
         degraded_dimm,
         all_links_down,
         single_link_up,
+        not_trunk,
         failed_gpu,
         gpu_ecc,
         bmc_unreachable,

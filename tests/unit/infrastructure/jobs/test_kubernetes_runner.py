@@ -193,7 +193,7 @@ class _AciApi(_Api):
         if request.url.path.endswith(f"/cronjobs/{CJ}"):
             obj = _cronjob()
             obj["metadata"]["annotations"] = {
-                "server-scan.io/no-cache-args": "--purge-mac-cache --purge-interface-cache"
+                "server-scan.io/no-cache-args": "--purge-mac-cache --second-flag"
             }
             spec = obj["spec"]["jobTemplate"]["spec"]["template"]["spec"]
             spec["containers"][0]["command"] = ["python3", "-m", "tools.collect_aci"]
@@ -210,7 +210,7 @@ async def test_no_cache_appends_only_the_cronjobs_declared_arguments(
 
     assert api.created is not None
     command = api.created["spec"]["template"]["spec"]["containers"][0]["command"]
-    extra = ["--purge-mac-cache", "--purge-interface-cache"] if no_cache else []
+    extra = ["--purge-mac-cache", "--second-flag"] if no_cache else []
     assert command == ["python3", "-m", "tools.collect_aci", *extra]
 
 

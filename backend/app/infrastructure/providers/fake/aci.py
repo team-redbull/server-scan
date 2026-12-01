@@ -1,8 +1,8 @@
 """Fake ACI leaf-port maps for seeded Dell servers, assigned after ingest like `fake.openshift`.
 
 Deterministic per server (a `Random` seeded on its id). Most NICs resolve `ok`; a few are
-`link_down`, `unresolved` or `interface_error`, a few servers were never scanned (None) and a few
-were scanned with no NIC up, so every state the UI draws has data.
+`link_down`, `unresolved`, `interface_error`, `vpc_dual_homed` or `mac_not_learned`; a few servers
+were never scanned (None) or scanned with no NIC up, so every state the UI draws has data.
 """
 
 from __future__ import annotations
@@ -15,6 +15,8 @@ from app.domain.models.server import Server
 
 _NEVER_SCANNED_SHARE = 0.05
 _NO_NIC_UP_SHARE = 0.02
+# Newer iDRACs with no switch-connection view: their NICs are found by their own MACs.
+_OWN_MAC_SHARE = 0.06
 _STATIC_BINDINGS = (
     "TenantA|App_Q|Q-PXE vlan-160 trunk",
     "TenantA|App_Q|Q-MGMT vlan-210 trunk",
@@ -77,7 +79,7 @@ def _nic(
         if breakout
         else f"1/{rng.randrange(1, 49)}"
     )
-    access = rng.random() < 0.15
+    access = rng.random() < 0.05
     aep = f"AEP_{fabric}_Access" if access else f"AEP_{fabric}"
     roll = rng.random()
     status = (
@@ -124,6 +126,37 @@ def _nic(
     return nic
 
 
+def _by_own_mac(nic: AciNic, rng: random.Random) -> AciNic:
+    """
+    The same port as the job stores it when only the server's own MAC could be asked about.
+
+    Args:
+        nic (AciNic): A resolved reading.
+        rng (random.Random): The server's generator.
+
+    Returns:
+        AciNic: A physical answer, a VPC one (no port) or a MAC the fabric has not learned.
+    """
+    own = {"server_mac": _mac(rng), "switch_port_mac": None, "switch_port_label": None}
+    roll = rng.random()
+    if roll < 0.3:
+        return AciNic(
+            nic_fqdd=nic.nic_fqdd,
+            leaf=nic.leaf,
+            leaf_dn=nic.leaf_dn,
+            vpc_policy=f"VPC_To_Leaves_{rng.randrange(101, 140)}",
+            status=AciNicStatus.VPC_DUAL_HOMED,
+            server_mac=own["server_mac"],
+        )
+    if roll < 0.55:
+        return AciNic(
+            nic_fqdd=nic.nic_fqdd,
+            server_mac=own["server_mac"],
+            status=AciNicStatus.MAC_NOT_LEARNED,
+        )
+    return nic.model_copy(update=own)
+
+
 def aci_for(server: Server) -> ServerAci | None:
     """
     What the weekly ACI job would have written for one server.
@@ -155,8 +188,8 @@ def aci_for(server: Server) -> ServerAci | None:
         rng.randrange(1, 6),
         rng.randrange(1, 20),
     )
-    return ServerAci(
-        observed_at=observed_at,
-        fabric=fabric,
-        nics=[_nic(fqdd, index, rng, fabric=fabric, pair=pair) for index, fqdd in enumerate(up)],
-    )
+    own_mac = rng.random() < _OWN_MAC_SHARE
+    nics = [_nic(fqdd, index, rng, fabric=fabric, pair=pair) for index, fqdd in enumerate(up)]
+    if own_mac:
+        nics = [_by_own_mac(n, rng) if n.status is AciNicStatus.OK else n for n in nics]
+    return ServerAci(observed_at=observed_at, fabric=fabric, nics=nics)

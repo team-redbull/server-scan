@@ -17,7 +17,8 @@ site/manager references, tags, the BMC's own address
 "Address", so what an operator copies off a server's own page is what
 finds it), and both the colon-form and bare-hex form of every MAC (so
 `aa:bb:cc:dd:ee:ff` and `aabbccddeeff` both find the same server —
-bare-hex is how the existing `map-pxe` boot scripts key on MACs).
+bare-hex is how the existing `map-pxe` boot scripts key on MACs), and
+the ACI leaf names and switch-port MACs of a scanned Dell server.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ import re
 from app.domain.models.server import Server
 
 _PART_RE = re.compile(r"[a-z0-9]+")
-_MAX_TOKENS = 64
+_MAX_TOKENS = 96
 _MIN_TOKEN_LEN = 2
 _MAX_TOKEN_LEN = 64
 
@@ -86,6 +87,12 @@ def build_search_tokens(server: Server) -> list[str]:
 
     if server.network.bmc.host:
         _add(tokens, server.network.bmc.host)
+
+    # Where the ACI job found it: the leaf's name (so `leaf-625` and `625`) and the port MACs.
+    for nic in server.aci.nics[:8] if server.aci else []:
+        _add(tokens, nic.leaf)
+        _add_mac(tokens, nic.switch_port_mac)
+        _add_mac(tokens, nic.server_mac)
 
     # Deterministic output (stable for golden-fixture tests), capped so a
     # pathological document (many tags, many NICs) can't blow up index

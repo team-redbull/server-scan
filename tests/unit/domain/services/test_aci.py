@@ -153,11 +153,15 @@ class TestLeafDn:
 class TestInterfaceArg:
     @pytest.mark.parametrize(
         ("port", "expected"),
-        [("1/36", "36"), ("eth1/36", "36"), ("Ethernet1/2", "2"), ("1/5/4", "1/5/4")],
+        [
+            ("1/36", "1/36"),
+            ("eth1/36", "1/36"),
+            ("Ethernet1/2", "1/2"),
+            ("1/5/4", "1/5/4"),
+            ("112/1/39", "112/1/39"),
+        ],
     )
-    def test_plain_port_is_its_number_and_a_breakout_is_whole(
-        self, port: str, expected: str
-    ) -> None:
+    def test_the_port_is_sent_whole_with_its_module(self, port: str, expected: str) -> None:
         assert interface_arg(port) == expected
 
 

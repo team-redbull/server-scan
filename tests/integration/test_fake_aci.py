@@ -51,6 +51,8 @@ async def test_the_seeded_fleet_carries_a_deterministic_aci_for_dell_only(
     for server in dell:
         assert aci_for(server) == aci_for(server)
         assert server.aci == aci_for(server)
+        for nic in server.aci.nics if server.aci else []:
+            assert nic.leaf is None or nic.leaf.lower() in server.search_tokens
 
 
 async def test_nic_fqdds_come_from_the_servers_own_nic_interfaces(

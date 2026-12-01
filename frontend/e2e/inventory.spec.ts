@@ -12,7 +12,7 @@ test.describe("Inventory", () => {
 
     // Search is client-side over the whole fleet (ADR-0033): no request to
     // wait for; the URL and the rows both follow the box after the debounce.
-    await page.getByPlaceholder("Name, serial, BMC…").fill("ocp-dell");
+    await page.getByPlaceholder("Name, serial, leaf…").fill("ocp-dell");
     await expect(page).toHaveURL(/search=ocp-dell/);
     await expect(rows.first().locator("td").nth(1)).toContainText(/ocp-dell/i);
     // A real filter, not a no-op: the seeded fleet has multiple vendors, so
@@ -49,7 +49,7 @@ test.describe("Inventory", () => {
     page,
   }) => {
     await page.goto("/servers");
-    const box = page.getByPlaceholder("Name, serial, BMC…");
+    const box = page.getByPlaceholder("Name, serial, leaf…");
     await expect(page.locator("tbody tr").first()).toBeVisible();
 
     await box.click();

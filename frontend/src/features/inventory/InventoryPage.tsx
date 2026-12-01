@@ -522,7 +522,7 @@ export function InventoryPage() {
                     onChange={(e) => {
                       setSearchInput(e.target.value);
                     }}
-                    placeholder="Name, serial, BMC…"
+                    placeholder="Name, serial, leaf…"
                     title={
                       'Plain text matches anywhere. "10.0.0.1" in quotes must equal the whole value. /10\\.0\\.0\\.(1|13)$/ between slashes is a regular expression.'
                     }

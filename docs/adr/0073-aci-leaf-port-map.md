@@ -26,10 +26,10 @@ exercised against the real BCS by this repo**: the client is built from the brie
   `backoffLimit: 0` (a rerun would spend the rate limit again; next week is the retry),
   `activeDeadlineSeconds: 43200`, triggerable from the Jobs page with a warning (ADR-0055). It implements no
   `ServerInventoryProvider` and never goes through `IngestService`.
-- **It owns exactly one field, `Server.aci` (`ServerAci`), Dell only.** `None` = never scanned; `nics: []` = scanned,
+- **It owns one field, `Server.aci` (it also rebuilds that server's search tokens and health, 2026-12-01) (`ServerAci`), Dell only.** `None` = never scanned; `nics: []` = scanned,
   no NIC with a link. Per NIC: `nic_fqdd`, `switch_port_mac`/`switch_port_label`, `leaf`, `leaf_dn`, `port`, `speed`,
   `gbic`, `aep`, `mode`, `vpc_policy`, `static_bindings`, `lldp`, `cdp`, `stale`, `status`
-  (`ok|link_down|unresolved|interface_error`) and `error`.
+  (`ok|link_down|unresolved|interface_error|vpc_dual_homed|mac_not_learned`) and `error`.
 - **Written like the warranty sync (ADR-0070):** a revision CAS (`MongoServerRepository.set_aci`, 3 attempts, then
   counted as a conflict and retried next week), and only when the content changed: everything but `observed_at` is
   compared, so `observed_at` is when the content last changed. One `ACI_CHANGED` audit event per write
@@ -49,28 +49,23 @@ exercised against the real BCS by this repo**: the client is built from the brie
 - **One server never stops the run** (as ADR-0062 for collectors): an iDRAC reader that raises, a malformed stored
   `aci`, or a failed write or audit for one server is logged and the run goes on. A CAS conflict rebuilds the
   section over the fresh stored one before retrying, so it never overwrites a newer write with a stale merge.
-- **Two Mongo caches, successes only.** `aci_mac_cache` (`<fabric>|<mac>` to leaf and port, with `resolved_at`) is
-  written the moment a lookup resolves, so a killed run resumes from it. `aci_interface_cache`
-  (`<fabric>|<leaf_dn>|<interface>`) is reused for `INVENTORY_ACI_INTERFACE_CACHE_DAYS` (1). Keys are `_id`, no
-  index. A miss is never cached; `--dry-run` writes nothing, caches included.
-- **How the caches are invalidated.** A cable moved to another port needs nothing: the iDRAC then reports that
+- **One Mongo cache, successes only.** `aci_mac_cache` (`<fabric>|<mac>` to leaf and port, with `resolved_at`) is
+  written the moment a lookup resolves, so a killed run resumes from it. Keys are `_id`, no index. A miss is never
+  cached; `--dry-run` writes nothing, the cache included. Port details are not cached (2026-12-01 live-run update).
+- **How the cache is invalidated.** A cable moved to another port needs nothing: the iDRAC then reports that
   port's own MAC, a different key. A change on the fabric side (a leaf renamed, renumbered or moved) keeps the MAC,
   so three things cover it:
   - a MAC older than `INVENTORY_ACI_MAC_CACHE_DAYS` (90) is looked up again (never a link-down NIC's), after the never-seen MACs and within
     the same budget. Each key expires at its own point in the last quarter of that age, so entries resolved
     together do not all hit the rate limit in one run. A skipped lookup keeps the cached answer; a miss deletes it;
   - a cached MAC whose port answers `/interface_info` with an error is looked up again in the same run;
-  - The Jobs page offers "Run without cache" for this job: both purge flags (ADR-0055). They run only after BCS
-    accepted a login, so a wrong password never empties a cache.
-  - `--purge-mac-cache` (after a known fabric change) and `--purge-interface-cache` drop either cache. Both are
-    skipped under `--dry-run`. By hand: `oc debug cronjob/<release>-aci-map -- python3 -m tools.collect_aci
-    --purge-mac-cache`, which then runs a full pass. That bare pod is invisible to `concurrencyPolicy` and the Jobs
-    page, so first check no `aci-map` Job is active.
+  - `--purge-mac-cache` (after a known fabric change), which the Jobs page runs as "Run without cache" (ADR-0055).
+    It runs only after BCS accepted a login, so a wrong password never empties the cache, and not under `--dry-run`.
+    By hand: `oc debug cronjob/<release>-aci-map -- python3 -m tools.collect_aci --purge-mac-cache`, which then runs
+    a full pass. That bare pod is invisible to `concurrencyPolicy` and the Jobs page, so first check no `aci-map`
+    Job is active.
   Residual risk: a renumbered leaf whose old node number now belongs to another switch answers without an error and
   is believed until the MAC is verified, up to 90 days.
-- **Why the interface lifetime is 1 day, not 7:** the job is weekly, so a 7-day entry from last week's run is still
-  a few minutes short of expiry and would be reused, leaving a port's AEP and mode up to two weeks old.
-  `/interface_info` is not rate-limited, and a day still covers a rerun after a killed job.
 - **A lookup budget:** `INVENTORY_ACI_LOOKUP_BUDGET_SECONDS` (36000), counted from the start of the run, stops
   starting new MAC lookups and rate-limit waits (`interface_info`, which is not limited, gets 30 minutes more), so a
   slow run still writes what it resolved before `activeDeadlineSeconds`; the rest keep their last-known data and are
@@ -91,11 +86,11 @@ exercised against the real BCS by this repo**: the client is built from the brie
   verification is a switch on each side (`bcsVerifyTls`, `idracVerifyTls`), each with an inline CA PEM in values
   (`bcsCaPem`, `idracCaPem`) that the chart renders into a ConfigMap. A BCS body is read up to 1 MiB and never
   stored: an unusable answer is a fixed sentence (`unrecognized BCS answer (HTTP 502)`). Stored and cached fabric
-  strings are capped at 500 characters and 200 bindings, the interface cache keeps only the fields it uses, and a
+  strings are capped at 500 characters and 200 bindings, only the `interface_info` fields in use are kept, and a
   port that is not `1/36`-shaped is not trusted.
 - **UI:** a Dell server's Connectivity tab shows the leaf-port view grouped by leaf; Cisco and HPE are unchanged.
   The History tab and Events page describe `ACI_CHANGED`. No new endpoint: `GET /servers/{id}` carries
-  `ServerDetail.aci`; `/servers/rows` has no column for it.
+  `ServerDetail.aci`; `/servers/rows` carries only `leaves` and `aci_macs`, for search.
 
 ### The operator's decisions (2026-11-30)
 
@@ -125,10 +120,10 @@ From the operator's brief (the ~750-server run) unless marked otherwise; `app.do
   link that is down, the rest last-known: such a NIC is not looked up unless the MAC is cached, and is
   `link_down`.
 - **`/leaf_port_by_mac` is rate-limited per username, 10 a minute and 50 an hour, per BCS pod.** Each account keeps
-  its own JWT and pacing: 20 s between calls to start, shrinking ×0.95 on success to a 15 s floor, growing ×1.6 on a
-  429 to a 90 s ceiling, plus a 70 s cooldown after a 429, which also rotates to the next ready account. When every
+  its own JWT and pacing: `aci.lookupIntervalSeconds` (36) between calls at least, growing ×1.6 on a 429
+  to a 90 s ceiling and shrinking ×0.95 on success back to that floor, plus a 70 s cooldown after a 429, which also rotates to the next ready account. When every
   account answers 429 the job waits and tries the same MAC again (2026-12-01 update on waiting). More accounts
-  (`INVENTORY_ACI_BCS_ACCOUNTS`) are the only way to go faster. `/interface_info` is not limited (4 at once).
+  (`INVENTORY_ACI_BCS_ACCOUNTS`) or a smaller interval are the ways to go faster. `/interface_info` is not limited (4 at once).
 - **Login answers `{"answer": "<jwt>"}`; a rejected one answers `{"answer": "false"}`**, or a 401/403, which disables that account
   until its password is changed. A 5xx, a 429, a timeout or an unexpected body does not at once: the account waits 70 s
   before the next login, and three unexpected answers in a row disable it too (2026-12-01 update).
@@ -137,11 +132,11 @@ From the operator's brief (the ~750-server run) unless marked otherwise; `app.do
   still refused after that is a skipped lookup or a failed `interface_info`, never a miss or a port error, so it
   never erases stored data.
 - **An auth failure once came back from `/interface_info` as an empty body with no error and poisoned the scripts'
-  cache**: only a body with at least one enrichment key and no `error`/`message` is cached (`is_interface_data`).
+  cache**: only a body with at least one enrichment key and no `error`/`message` is accepted (`is_interface_data`).
 - **`interface_info` needs the leaf's DN, which BCS does not return:** pod from a `-P<N>-` segment of the leaf name,
   else 1 (a wrong pod returns junk, not an error); node = the first number in the name.
-- **The `interface` argument is the port number alone** (`1/36` is sent as `36`), **but a breakout port is sent
-  whole** (`1/5/4`).
+- **The `interface` argument is the port whole** (`1/36`, `1/5/4`, `112/1/39`), less a literal `eth` prefix. Up to
+  and including 7.4.0 a two-part port was cut to its number, which failed every plain port (2026-12-01 live-run update).
 - **The fabric answers in sentences** (`no aep on this interface`, `no static ports for this interface`,
   `there's no sfp on this interface`, `no lldp is detected on the other side`): stored verbatim, never parsed.
 - **Mode is derived from the AEP name:** matching `/access/i` is `access`, any other AEP `trunk`, none (or the
@@ -156,24 +151,24 @@ From the operator's brief (the ~750-server run) unless marked otherwise; `app.do
 - **Python's `urllib` (the scripts' choice).** `httpx` is already the project's HTTP client, with async, timeouts and
   a test transport.
 - **JSON state files on disk** (the scripts' MAC cache and resume point). A CronJob pod has no persistent disk; the
-  caches are Mongo collections.
+  cache is a Mongo collection.
 - **`flock` against overlapping runs.** `concurrencyPolicy: Forbid` does it at the scheduler.
 - **A live ACI read in `POST /servers/available` or "Fetch now".** Operator discussion 2026-11-30: a burst of those
   would spend the BCS rate limit the weekly job needs, and an API request cannot wait minutes for a paced lookup. A
-  refresh that rebuilds `aci` from the caches only is a possible later step.
+  refresh with a live port read and no `/leaf_port_by_mac` is a later step.
 
 ## Consequences
 
-- **The first run is cold and slow:** every MAC goes to BCS at ~20 s or more per lookup per account, so a
-  1,000-NIC fleet needs several hours with one account (hence the 12 h deadline and the budget). Later runs hit
+- **The first run is cold and slow:** every MAC goes to BCS, at least 36 s apart per account, so 1,000
+  NICs need 10 hours with one account and 2.5 with four (hence the 12 h deadline and the budget). Later runs hit
   the MAC cache and look up new MACs, MACs due for verification and cached MACs whose port errors. A run after
   `--purge-mac-cache` is as slow as the first.
 - A port that errors every time (a `no node id in leaf name` leaf included) costs one lookup a week, like a miss.
 - **Every miss costs a lookup every week** until the server is excluded.
 - `INVENTORY_ACI_SITE_FABRIC_MAP` (`aci.siteFabricMap`) must be filled before enabling: an empty map is
   a configuration error (exit 2), a partial one skips every Dell on an unlisted site.
-- **BCS is unverified live from this repo** (endpoints, bodies, the 401 marker and the rate limit are the operator's
-  brief): the first real run is its field pass, as each collector's was.
+- **BCS was never checked from this repo.** The client started from the operator's brief; the first live run (7.4.0)
+  corrected it (2026-12-01 live-run update), and those fixes are not yet verified live.
 - `aci` changes `revision`/`updated_at` when it is written, as `openshift` does, so a written server is re-sent by
   the list ETag; an unchanged one is not touched.
 - Rolling the API back past this release keeps working on the stored field (an older `Server` ignores the unknown
@@ -182,9 +177,8 @@ From the operator's brief (the ~750-server run) unless marked otherwise; `app.do
 - **A writer on an older image drops `aci`**: an older collector (a rollback, or a release not yet bumped) rebuilds
   the document without the field. The next weekly run writes it back from the MAC cache, at the cost of one
   `ACI_CHANGED` event per server.
-- **The default pacing is above the documented hourly cap** (20 s/15 s floor is 180-240 calls an hour against 50):
-  kept because the operator's run tolerated it; a 429 cools the account for 70 s and rotates. If the first real run
-  logs many `aci.bcs_rate_limited` lines, raise the floor toward 72 s.
+- **The first pacing was above the hourly cap** (15 s floor against 50 an hour); the first live run showed it
+  (2026-12-01 live-run update).
 
 ## Update 2026-11-30: the job moved to the server-scan chart
 
@@ -261,3 +255,70 @@ accounts that are rejected or cannot log in are skipped, and no longer reported 
 The pauses grow because it is unknown whether BCS counts a rejected request against its hourly window. Waiting does not
 raise the limit: at 50 an hour, one account resolves about 500 MACs in a 10 h budget. Successful lookups are cached, so
 the next run (or "Run job") continues with the rest.
+
+## Update 2026-12-01: what the first live run found (7.4.0)
+
+From the operator's bug report. The BCS internals below are the operator's reading of its logs and code; none was
+checked from this repo.
+
+- **Every plain port failed `interface_info`.** `interface_arg` sent `1/5` as `5`, so the BCS core queried
+  `phys-[eth5]` and answered `Server error: 'ethpmPhysIf'`, re-served as HTTP 200. The brief had this wrong. The port
+  is now sent whole. No cleanup: failed answers were never stored as good data, so the next run repairs the NICs, with
+  lookups only for MACs that were skipped or missed.
+- **The rate limit is per user per backend pod (5 pods), in memory.** A kept-alive connection pinned every request to
+  one pod, so each account had one bucket of 50 an hour (exactly 200 successes from 4 accounts before the first 429).
+  Each `/leaf_port_by_mac` now uses a new connection and sends no cookies (an OpenShift route pins by cookie). In the
+  operator's test, 12 fresh connections all answered 200 where one connection got 3 429s. That does not prove an even
+  spread, so each account also waits at least 36 s (`aci.lookupIntervalSeconds`): 100 an hour, within the limit if
+  the load balancer uses at least two pods evenly. This sidesteps the owners' limit; the operator was asked to tell
+  them. Login and `interface_info` keep their connection.
+- **Temporary 500s and timeouts** (the backend calls `.json()` on an empty core answer under load) are retried once
+  after 10 s on both calls (`aci.bcs_retry`); a lookup retry still obeys the account's gap and the budget.
+- **The interface cache is gone** (operator). It lived 1 day under a weekly job, each port is already read once per
+  run, and a same-day rerun showed the old AEP and mode. Drop the old collection by hand, once, after the upgrade:
+  `db.aci_interface_cache.drop()` in the Server Scan database. `--purge-interface-cache`,
+  `aci.interfaceCacheDays` and `INVENTORY_ACI_INTERFACE_CACHE_DAYS` no longer exist.
+- **`pymongo` DEBUG heartbeats** were about two thirds of the log; that logger is pinned to INFO.
+
+## Update 2026-12-01: iDRACs with no switch-connection view
+
+From the operator's report on one newer server model (BCS and iDRAC behaviour is the operator's observation).
+
+- **Symptom:** `DellSwitchConnections` under `NetworkPorts` answers 404. The collection is at
+  `Systems/System.Embedded.1/Oem/Dell/DellSwitchConnections`, but every member reads `No Link` / `Not Available`,
+  connected ports included.
+- **Fallback.** On a 404 the job reads the newer path and uses it only if it names a switch port for at least one
+  `NIC.*` port. Otherwise it reads each NIC's own MAC and `LinkStatus` from the system and iDRAC
+  `EthernetInterfaces` (the iDRAC port is stored as `iDRAC.Embedded.1-1`) and asks BCS `/mac_location`, where the
+  fabric learned that MAC. `ServerPortConnectionRefresh` is not triggered: it changes the iDRAC and is unverified.
+- **`/mac_location` shares the lookup limit** and pacing, and is **never cached**: a moved cable keeps the server's
+  MAC, so a cached answer would go stale unnoticed. A physical port gets the usual `interface_info`. A VPC policy
+  name instead of a port is stored as `vpc_dual_homed` with the leaf and that name and no port details:
+  `/interfaces_from_vpc` takes a selector profile (not the policy) and lists every port of both leaves.
+- **Limitation:** the fabric learns a MAC only while the server sends, so a server that is not installed reads
+  `mac_not_learned`. That is not an error, and earlier data is kept, marked stale. A bonded server may show only one
+  of its two NICs this way (not verified).
+- `AciNic.server_mac` marks these NICs (`switch_port_mac` is null). A down NIC never seen cabled is left out.
+
+## Update 2026-12-01: hosted-cluster ports must be trunk
+
+Operator rule. A **Dell** server classified `HOSTED_CLUSTER` with any `NIC.*` port in `access` mode is CRITICAL
+(`network.not_trunk`, "server ports are not in trunk: <ports>"). A port with no known mode (link down and never
+read, VPC only, not learned, no AEP) is not judged, and the iDRAC port is ignored. Kept last-known modes count.
+Like every `network` policy it is skipped when no link state was read (ADR-0027). The ACI job re-judges health
+for each server it writes.
+- **Upgrade the collectors release first, then `server-scan`** (the reverse of the usual order). The policy names a
+  new metric, and an older release fails the whole ingest of each Dell server once the new API has seeded it. A new
+  collector against the old API is safe: it finds no such policy and writes nothing the old API cannot load.
+- **Rollback** leaves the policy in Mongo. Disable it by hand:
+  `db.health_policies.updateOne({policy_key: "network.not_trunk"}, {$set: {enabled: false}})` (it stays disabled
+  through a re-upgrade).
+- From this release, evaluation skips and logs a policy naming a metric it does not know, so the next new metric
+  needs no order. An own-MAC reading and a switch-view reading of the same port share its last-known data.
+
+## Update 2026-12-01: search by leaf
+
+`/servers` search finds a Dell server by an ACI leaf name (so `leaf-625` or `625`), a switch-port MAC or a
+`mac_location` MAC. `ServerRow` carries `leaves` and `aci_macs` (under 150 bytes for a scanned server), and
+`search_tokens` includes them for `GET /servers?search=`; the job rebuilds the tokens after each write. The first
+collector run after the upgrade rewrites each scanned server once.

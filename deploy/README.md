@@ -676,16 +676,27 @@ API and writes an `aci` section onto the server. Every write of a server's `aci`
 - **Rate limit.** When every BCS account answers 429 the job waits (70 s, 5 min, then 10 min) and retries the same
   MAC instead of skipping it, logging `aci.waiting_for_rate_limit`; a user added to the Secret ends the wait. A first
   scan can therefore stay active until the lookup budget is spent ("Run job" answers 409 meanwhile). What is left then
-  is looked up by the next run.
+  is looked up by the next run. Each lookup opens a new connection (the BCS limit is counted per pod); a 500 or a
+  timeout is retried once after 10 s.
+- **Newer iDRACs.** Where `DellSwitchConnections` answers 404 and the newer path names no NIC's switch port, the job
+  asks BCS `/mac_location` for each NIC's own MAC (same rate limit, not cached). Only an installed server is learned;
+  others read "MAC not learned".
+- **Critical when not trunk.** A Dell hosted-cluster server with a NIC port in access mode turns CRITICAL.
+  **Upgrade the collectors release first, then `server-scan`:** an older collector fails to ingest every Dell server
+  once the new policy exists. To roll back, disable it: `db.health_policies.updateOne({policy_key:
+  "network.not_trunk"}, {$set: {enabled: false}})`.
+- **Upgrading from 7.4.0.** Port details are no longer cached. Once the new version runs and no old `aci-map` Job is
+  active, drop the old collection: `db.getSiblingDB("server-scan").aci_interface_cache.drop()` (your database name).
+  Keep `aci_mac_cache`.
 - **Mapping.** `siteFabricMap` maps a site code to its ACI fabric (`bat-yam: Fabric-A`); a Dell server whose site is
   not in it is logged as an error and skipped. `excludeServers` (exact names or substrings) and `macFixups` (corrupted
-  MAC -> true MAC, hand-verified) are optional; `idracConcurrency` (16), `interfaceCacheDays` (1) and
-  `macCacheDays` (90) are the other knobs.
+  MAC -> true MAC, hand-verified) are optional; `idracConcurrency` (16), `lookupIntervalSeconds` (36, the
+  least gap between one account's lookups) and `macCacheDays` (90) are the other knobs.
   `resources` is merged over the defaults, so overriding one key keeps the memory limit.
 - **Cache.** A moved cable is picked up by itself (a new switch-port MAC). After leaves are renamed, renumbered or
-  moved, use the Jobs page: "Run job" on `aci-map`, then "Run without cache" (both caches are cleared). From a
-  shell instead: `oc debug cronjob/<release>-aci-map -- python3 -m tools.collect_aci --purge-mac-cache`;
-  `--purge-interface-cache` drops the port answers. Without that, an entry is verified again after `macCacheDays`, or
+  moved, use the Jobs page: "Run job" on `aci-map`, then "Run without cache" (the MAC cache is cleared). From a
+  shell instead: `oc debug cronjob/<release>-aci-map -- python3 -m tools.collect_aci --purge-mac-cache`.
+  Without that, an entry is verified again after `macCacheDays`, or
   at once when its port answers with an error; link-down NICs are not verified (ADR-0073). `oc debug` runs outside
   `concurrencyPolicy`: check that no `aci-map` Job is active first.
 - **Changing credentials while it runs.** `aci.bcsAccounts`, `aci.idracUsername` and `aci.idracPassword` are mounted

@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.domain.enums import HealthSeverity
+from app.domain.enums import HealthSeverity, InstallationType
 from app.domain.models.server import Server
 
 # Failed, in either vocabulary: Redfish `HealthSeverity` or Cisco oper-state.
@@ -152,7 +152,20 @@ def extract_facts(server: Server) -> dict[str, Any]:
     volume_healths = [v.health for c in controllers for v in c.volumes]
     profile_status = server.profile_deployment.last_run_status
 
+    # Only a mode that was read counts: a NIC with none is never judged (ADR-0073).
+    access_ports = (
+        [
+            n.nic_fqdd
+            for n in (server.aci.nics if server.aci else [])
+            if n.nic_fqdd.upper().startswith("NIC.") and n.mode == "access"
+        ]
+        if server.classification.installation_type is InstallationType.HOSTED_CLUSTER
+        else []
+    )
+
     return {
+        "network.aci_access_port_count": len(access_ports),
+        "network.aci_access_ports": ", ".join(sorted(access_ports)),
         "cpu.socket_count": server.hardware.cpu.sockets,
         "memory.total_bytes": server.hardware.memory.total_bytes,
         "storage.drive_count": len(server.hardware.storage.drives),
