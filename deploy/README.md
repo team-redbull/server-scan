@@ -673,6 +673,10 @@ API and writes an `aci` section onto the server. Every write of a server's `aci`
   cold first run with one BCS account can take most of a night). `lookupBudgetSeconds` (36000) counts from the start of
   the run and must stay at least an hour below `activeDeadlineSeconds` so the remaining servers are still written; the
   render fails otherwise. `jobTtlSeconds` (604800, 7 days) keeps a finished Job and its log until the next run.
+- **Rate limit.** When every BCS account answers 429 the job waits (70 s, 5 min, then 10 min) and retries the same
+  MAC instead of skipping it, logging `aci.waiting_for_rate_limit`; a user added to the Secret ends the wait. A first
+  scan can therefore stay active until the lookup budget is spent ("Run job" answers 409 meanwhile). What is left then
+  is looked up by the next run.
 - **Mapping.** `siteFabricMap` maps a site code to its ACI fabric (`bat-yam: Fabric-A`); a Dell server whose site is
   not in it is logged as an error and skipped. `excludeServers` (exact names or substrings) and `macFixups` (corrupted
   MAC -> true MAC, hand-verified) are optional; `idracConcurrency` (16), `interfaceCacheDays` (1) and

@@ -134,6 +134,7 @@ async def test_every_account_429_skips_the_lookup() -> None:
 
     assert answer.kind is LookupKind.SKIPPED
     assert "rate-limited" in (answer.detail or "")
+    assert answer.rate_limited is True
     await client.aclose()
 
 

@@ -492,9 +492,10 @@ Moved to `docs/notes/session-log.md`: the ACI job's move to the `server-scan` ch
 
 **Branch `feat/aci-per-server-writes`.** `AciMappingService` writes each server as soon as it is resolved. The CronJob
 mounts its credentials as files (`INVENTORY_ACI_CREDENTIALS_DIR`), so a BCS user added mid-run is picked up; every
-failed BCS login is ERROR, rejected or retried only after a cooldown. Reviewed by Codex and four agents; their
+failed BCS login is ERROR, rejected or retried only after a cooldown. A rate limit on every account is waited out
+(70 s, 300 s, 600 s) instead of skipping the MAC. Reviewed by Codex and four agents; their
 findings are fixed (ADR-0073 update). `httpcore` is pinned to INFO: its DEBUG trace printed Redfish session tokens.
 
-**Open:** BCS is unverified live (the first real run is its field pass; watch `aci.bcs_rate_limited`). **Next, agreed
+**Open:** BCS is unverified live (the first live run hit the rate limit; watch `aci.bcs_rate_limited` and `aci.waiting_for_rate_limit`). **Next, agreed
 with the operator:** a live Dell recheck on refresh and `/servers/available` (iDRAC plus `/interface_info` only, never
 `/leaf_port_by_mac`) and a CRITICAL health policy for a `HOSTED_CLUSTER` server with any linked NIC in `access` mode.

@@ -205,6 +205,8 @@ def _log_summary(summary: AciRunSummary) -> None:
         mac_reverified=summary.mac_reverified,
         mac_moved=summary.mac_moved,
         mac_skipped=summary.mac_skipped,
+        rate_limit_waits=summary.rate_limit_waits,
+        rate_limit_wait_seconds=summary.rate_limit_wait_seconds,
         stale_skipped=summary.stale_skipped,
         interface_cached=summary.interface_cached,
         interface_fetched=summary.interface_fetched,

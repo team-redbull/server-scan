@@ -2055,7 +2055,8 @@ accounts and iDRAC login are re-read from `INVENTORY_ACI_CREDENTIALS_DIR` while 
 job's own iDRAC login (`app.infrastructure.aci.idrac_switch`, `INVENTORY_ACI_IDRAC_CONCURRENCY` at once), repairs
 known MAC corruptions (`app.domain.services.aci.mac_candidates`), resolves each switch-port MAC through the MAC cache
 and then BCS `/leaf_port_by_mac` (`app.infrastructure.aci.bcs_client`: one JWT and pacing state per account, a 429
-rotates to the next one, within `INVENTORY_ACI_LOOKUP_BUDGET_SECONDS`), and reads each resolved port's AEP, policy,
+rotates to the next one, and when all are limited the job waits and retries the MAC, within
+`INVENTORY_ACI_LOOKUP_BUDGET_SECONDS`), and reads each resolved port's AEP, policy,
 bindings and neighbours from `/interface_info` (cached `INVENTORY_ACI_INTERFACE_CACHE_DAYS`). Caches are
 `aci_mac_cache` and `aci_interface_cache` (`app.infrastructure.mongodb.aci_cache_repository`), successes only. A MAC
 older than `INVENTORY_ACI_MAC_CACHE_DAYS` (spread, `mac_is_due`), or whose port errors, is looked up again (link-down NICs excepted); the

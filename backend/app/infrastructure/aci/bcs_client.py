@@ -1,7 +1,8 @@
 """Client for the BCS backend that fronts the ACI controllers (ADR-0073).
 
 `/leaf_port_by_mac` is rate-limited per username (10/min, 50/h, per backend pod), so each account
-keeps its own JWT, pacing interval and cooldown; a 429 rotates to the next ready account.
+keeps its own JWT, pacing interval and cooldown; a 429 rotates to the next ready account, and
+a 429 from all of them is reported as `rate_limited` for the job to wait out.
 `/interface_info` is not limited. A token expiry is a 401 with `Error decoding token`; it is
 recognized by that body whatever the status code, and the account logs in again once.
 """
@@ -509,11 +510,15 @@ class BcsClient:
         """
         params = {"fabric_name": fabric, "mac": mac}
         tried: set[str] = set()
+        limited = False
         while True:
             candidates = [a for a in self._usable() if a.username not in tried]
             if not candidates:
-                reason = "every BCS account was rate-limited" if tried else "no usable BCS account"
-                return LeafPort(LookupKind.SKIPPED, detail=reason)
+                if limited:
+                    reason = "every BCS account was rate-limited"
+                else:
+                    reason = "no BCS account could log in" if tried else "no usable BCS account"
+                return LeafPort(LookupKind.SKIPPED, detail=reason, rate_limited=limited)
             account = min(candidates, key=lambda a: a.ready_at())
             wait = account.ready_at() - self._clock()
             if wait > 0:
@@ -533,6 +538,7 @@ class BcsClient:
                 )
             if reply.status_code == 429:
                 self.rate_limited += 1
+                limited = True
                 account.cooldown_until = self._clock() + self._pacing.cooldown
                 account.interval = min(account.interval * self._pacing.growth, self._pacing.ceiling)
                 logger.warning(

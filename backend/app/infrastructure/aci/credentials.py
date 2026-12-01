@@ -99,11 +99,16 @@ class BcsAccountsReloader:
         self._client = client
         self._last = applied
 
-    async def __call__(self) -> None:
-        """Apply a changed value; a malformed one keeps the current accounts."""
+    async def __call__(self) -> bool:
+        """
+        Apply a changed value; a malformed one keeps the current accounts.
+
+        Returns:
+            bool: Whether the client got new accounts.
+        """
         raw = self._files.get(BCS_ACCOUNTS)
         if raw == self._last:
-            return
+            return False
         self._last = raw
         try:
             accounts = parse_accounts(raw)
@@ -111,5 +116,6 @@ class BcsAccountsReloader:
             logger.error(  # noqa: TRY400 - the message is the cause, and a traceback adds nothing
                 "aci.bcs_accounts_reload_failed", error=str(exc), keeping="the current accounts"
             )
-            return
+            return False
         await self._client.set_accounts(accounts)
+        return True

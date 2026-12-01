@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
 import pytest
 
 from app.application.services.aci_mapping import (
@@ -28,6 +29,7 @@ from app.domain.services.aci import (
     SwitchConnection,
     SwitchReading,
 )
+from app.infrastructure.aci.bcs_client import BcsClient
 
 _INFO = {"speed": "25G", "aep": "AEP_FabricA", "policy": "VPC_1", "static_ports": []}
 _MAC_A = "8c:44:a5:c1:af:50"
@@ -927,3 +929,138 @@ async def test_a_recheck_that_raises_never_stops_the_rechecks_after_it() -> None
 
     assert repo.docs[1]["aci"]["nics"][0]["leaf"] == "Leaf-205"
     assert any(line.startswith("[mac]") for line in summary.errors)
+
+
+_LIMITED = LeafPort(
+    LookupKind.SKIPPED, detail="every BCS account was rate-limited", rate_limited=True
+)
+
+
+@dataclass
+class _Time:
+    now: float = 0.0
+    slept: list[float] = field(default_factory=list)
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+@dataclass
+class _LimitedFabric(_Fabric):
+    limited_for: int = 0
+
+    async def leaf_port(self, fabric: str, mac: str) -> LeafPort:
+        if self.limited_for > 0:
+            self.limited_for -= 1
+            self.looked_up.append(mac)
+            return _LIMITED
+        return await _Fabric.leaf_port(self, fabric, mac)
+
+
+def _timed(
+    fabric: _Fabric | BcsClient, time: _Time, budget: float = 36000, reload: Any = None
+) -> tuple[_Repo, AciMappingService]:
+    repo = _Repo([_doc("dell-01")])
+    service = AciMappingService(
+        repo=repo,
+        cache=_Cache(),
+        fabric=fabric,
+        reader=_Reader({"10.0.0.1": SwitchReading(_conns(_MAC_A))}),
+        audit=_Audit(),
+        config=AciConfig(site_fabric={"sitea": "Fabric-A"}, lookup_budget_seconds=budget),
+        clock=time,
+        sleep=time.sleep,
+        reload=reload,
+    )
+    return repo, service
+
+
+async def test_a_rate_limit_on_every_account_is_waited_out_and_the_same_mac_retried() -> None:
+    time = _Time()
+    fabric = _LimitedFabric({_MAC_A: _resolved()}, limited_for=4)
+    repo, service = _timed(fabric, time)
+
+    summary = await service.run()
+
+    assert fabric.looked_up == [_MAC_A] * 5
+    assert time.now == 70 + 300 + 600 + 600
+    assert max(time.slept) == 60
+    assert (summary.rate_limit_waits, summary.rate_limit_wait_seconds) == (4, 1570)
+    assert (summary.mac_lookups, summary.mac_skipped, summary.errors) == (1, 0, [])
+    assert repo.docs[0]["aci"]["nics"][0]["leaf"] == "Leaf-101-F1-P1-R1-U01"
+
+
+async def test_the_wait_stops_at_the_lookup_budget_and_the_server_is_still_written() -> None:
+    time = _Time()
+    fabric = _LimitedFabric(limited_for=100)
+    repo, service = _timed(fabric, time, budget=500)
+
+    summary = await service.run()
+
+    # 70 and 300 fit inside 500 seconds; the 600 that would follow does not.
+    assert time.now == 370
+    assert summary.mac_skipped == 1
+    assert repo.docs[0]["aci"]["nics"][0]["status"] == "unresolved"
+
+
+async def test_new_credentials_end_a_wait_early() -> None:
+    time = _Time()
+    fabric = _LimitedFabric({_MAC_A: _resolved()}, limited_for=2)
+
+    async def reload() -> bool:
+        return time.now == 130
+
+    _, service = _timed(fabric, time, reload=reload)
+
+    await service.run()
+
+    # 70 s, then the 300 s pause ends after its first 60 s step.
+    assert time.now == 130
+
+
+async def test_a_skip_that_is_not_a_rate_limit_is_never_waited_for() -> None:
+    time = _Time()
+    skipped = LeafPort(LookupKind.SKIPPED, detail="no usable BCS account")
+    _, service = _timed(_Fabric({_MAC_A: skipped}), time)
+
+    summary = await service.run()
+
+    assert time.slept == []
+    assert summary.mac_skipped == 1
+
+
+async def test_with_the_real_client_two_limited_accounts_are_waited_out() -> None:
+    time = _Time()
+    lookups: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/Login/getAuth":
+            return httpx.Response(200, json={"answer": "jwt"})
+        if request.url.path == "/leaf_port_by_mac":
+            lookups.append(request.url.params["mac"])
+            if len(lookups) <= 6:
+                return httpx.Response(429, text="you reached 50 requests in the last hour")
+            return httpx.Response(200, json={"leaf": "Leaf-101", "port": "1/36"})
+        return httpx.Response(200, json=_INFO)
+
+    client = BcsClient(
+        base_url="https://bcs.example",
+        accounts=[("u1", "p"), ("u2", "p")],
+        verify_tls=False,
+        timeout_seconds=5,
+        transport=httpx.MockTransport(handler),
+        clock=time,
+        sleep=time.sleep,
+    )
+    await client.login()
+    repo, service = _timed(client, time)
+
+    summary = await service.run()
+
+    assert lookups == [_MAC_A] * 7
+    assert (summary.rate_limit_waits, summary.mac_skipped) == (3, 0)
+    assert repo.docs[0]["aci"]["nics"][0]["leaf"] == "Leaf-101"

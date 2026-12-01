@@ -274,3 +274,12 @@ def test_a_password_ending_in_a_newline_is_kept_exactly(tmp_path: Path) -> None:
     (tmp_path / IDRAC_PASSWORD).write_bytes(b"secret\r\n")
 
     assert CredentialFiles(str(tmp_path), {}).get(IDRAC_PASSWORD) == "secret\r\n"
+
+
+async def test_accounts_that_cannot_log_in_are_not_reported_as_rate_limited() -> None:
+    client = _bare_client(_Login(503), [0.0])
+
+    answer = await client.leaf_port("Fabric-A", "m1")
+
+    assert answer.rate_limited is False
+    assert answer.detail == "no BCS account could log in"

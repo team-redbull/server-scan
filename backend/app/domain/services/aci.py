@@ -63,12 +63,14 @@ class LeafPort:
         leaf (str | None): The leaf name when resolved.
         port (str | None): The leaf port when resolved, `1/36` or `1/5/4`.
         detail (str | None): The fabric's error text, or why the lookup was skipped.
+        rate_limited (bool): Skipped because BCS answered 429, so waiting can get an answer.
     """
 
     kind: LookupKind
     leaf: str | None = None
     port: str | None = None
     detail: str | None = None
+    rate_limited: bool = False
 
 
 class InterfaceKind(StrEnum):

@@ -48,6 +48,9 @@ logger = structlog.get_logger(__name__)
 ACI_ACTOR = Actor(type=ActorType.SYSTEM, id="aci")
 _DATETIME = TypeAdapter(datetime)
 _PROGRESS_EVERY = 25
+_RATE_LIMIT_WAITS = (70, 300, 600)
+_RELOAD_EVERY_SECONDS = 60
+_PORT_GRACE_SECONDS = 1800
 _ERROR_KINDS = frozenset({"site", "write", "redfish"})
 _MAX_ATTEMPTS = 3
 _INTERFACE_CONCURRENCY = 4
@@ -142,7 +145,7 @@ class AciConfig:
         idrac_concurrency (int): iDRACs read at once.
         interface_max_age (timedelta): The interface cache's time to live.
         mac_max_age (timedelta): The longest a cached MAC resolution is trusted unverified.
-        lookup_budget_seconds (float): Wall clock for rate-limited lookups; the rest wait a week.
+        lookup_budget_seconds (float): Wall clock for rate-limited lookups and their waits.
         dry_run (bool): Read and resolve, but write nothing (caches included).
     """
 
@@ -182,6 +185,8 @@ class AciRunSummary:
         seconds (int): The run's wall clock.
         mac_reverified (int): Cached MACs looked up again (old, or their port errored).
         mac_moved (int): Of those, now on another leaf or port, or unknown to the fabric.
+        rate_limit_waits (int): Pauses taken because every account was rate-limited.
+        rate_limit_wait_seconds (int): Their total length.
         errors (list[str]): One line per problem.
     """
 
@@ -205,6 +210,8 @@ class AciRunSummary:
     seconds: int = 0
     mac_reverified: int = 0
     mac_moved: int = 0
+    rate_limit_waits: int = 0
+    rate_limit_wait_seconds: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -292,7 +299,8 @@ class AciMappingService:
         audit: AuditRecorder,
         config: AciConfig,
         clock: Callable[[], float] = time.monotonic,
-        reload: Callable[[], Awaitable[None]] | None = None,
+        reload: Callable[[], Awaitable[bool | None]] | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         """
         Wire the job's collaborators. No I/O happens here.
@@ -305,8 +313,9 @@ class AciMappingService:
             audit (AuditRecorder): The audit trail.
             config (AciConfig): The parsed settings.
             clock (Callable[[], float]): Monotonic clock for the lookup budget, a test seam.
-            reload (Callable[[], Awaitable[None]] | None): Picks up changed credentials; awaited
-                before each server and each lookup.
+            reload (Callable[[], Awaitable[bool | None]] | None): Picks up changed credentials,
+                True when it did; awaited before each server and lookup, and while waiting.
+            sleep (Callable[[float], Awaitable[None]]): Sleep, a test seam.
         """
         self._repo = repo
         self._cache = cache
@@ -316,15 +325,74 @@ class AciMappingService:
         self._config = config
         self._clock = clock
         self._reload = reload
+        self._sleep = sleep
 
-    async def _refresh(self) -> None:
-        """Pick up changed credentials; a failure keeps the current ones."""
+    async def _refresh(self) -> bool:
+        """
+        Pick up changed credentials; a failure keeps the current ones.
+
+        Returns:
+            bool: Whether something changed.
+        """
         if self._reload is None:
-            return
+            return False
         try:
-            await self._reload()
+            return bool(await self._reload())
         except Exception:  # a reload problem never stops the run
             logger.exception("aci.credentials_reload_failed")
+            return False
+
+    async def _pause(self, seconds: float) -> None:
+        """
+        Wait for BCS to accept lookups again, ending early when the credentials change.
+
+        Args:
+            seconds (float): The longest to wait.
+        """
+        left = seconds
+        while left > 0:
+            step = min(left, _RELOAD_EVERY_SECONDS)
+            await self._sleep(step)
+            left -= step
+            if await self._refresh():
+                return
+
+    async def _leaf_port(
+        self, fabric: str, mac: str, summary: AciRunSummary, deadline: float
+    ) -> LeafPort:
+        """
+        One lookup, waiting out a rate limit on every account rather than skipping the MAC.
+
+        Args:
+            fabric (str): The fabric.
+            mac (str): The MAC to send.
+            summary (AciRunSummary): The waits are counted into it.
+            deadline (float): Monotonic time no wait may reach past.
+
+        Returns:
+            LeafPort: The answer; still rate-limited when the budget leaves no room to wait.
+        """
+        waits = 0
+        while True:
+            answer = await self._fabric.leaf_port(fabric, mac)
+            if not answer.rate_limited:
+                return answer
+            seconds = _RATE_LIMIT_WAITS[min(waits, len(_RATE_LIMIT_WAITS) - 1)]
+            left = deadline - self._clock()
+            if left <= seconds:
+                return answer
+            waits += 1
+            summary.rate_limit_waits += 1
+            logger.warning(
+                "aci.waiting_for_rate_limit",
+                mac=mac,
+                wait_seconds=seconds,
+                budget_left_seconds=round(left),
+                reason="every BCS account is rate-limited; the same MAC is tried again",
+            )
+            started = self._clock()
+            await self._pause(seconds)
+            summary.rate_limit_wait_seconds += round(self._clock() - started)
 
     def _error(self, summary: AciRunSummary, kind: str, name: str, detail: str) -> None:
         """
@@ -474,7 +542,7 @@ class AciMappingService:
             run.summary.mac_skipped += 1
         else:
             await self._refresh()
-            answer = await self._lookup(fabric, mac, candidates, run.summary)
+            answer = await self._lookup(fabric, mac, candidates, run)
             logger.debug(
                 "aci.mac_looked_up",
                 fabric=fabric,
@@ -521,7 +589,7 @@ class AciMappingService:
         fabric = key[0]
         summary = run.summary
         await self._refresh()
-        answer = await self._lookup(fabric, used, [used], summary)
+        answer = await self._lookup(fabric, used, [used], run)
         logger.debug(
             "aci.mac_looked_up",
             fabric=fabric,
@@ -558,9 +626,7 @@ class AciMappingService:
                 self._error(summary, "cache", used, f"{type(exc).__name__}: {exc}")
         return True
 
-    async def _lookup(
-        self, fabric: str, mac: str, candidates: list[str], summary: AciRunSummary
-    ) -> LeafPort:
+    async def _lookup(self, fabric: str, mac: str, candidates: list[str], run: _Run) -> LeafPort:
         """
         Try each candidate MAC until one resolves; cache the hit at once (the resume point).
 
@@ -568,15 +634,16 @@ class AciMappingService:
             fabric (str): The fabric.
             mac (str): The MAC as the iDRAC reported it, normalized.
             candidates (list[str]): What to try, in order.
-            summary (AciRunSummary): Counted into.
+            run (_Run): The budget and the counters.
 
         Returns:
             LeafPort: The answer.
         """
+        summary = run.summary
         answer = LeafPort(LookupKind.SKIPPED, detail="not looked up")
         for candidate in candidates:
             summary.mac_lookups += 1
-            answer = await self._fabric.leaf_port(fabric, candidate)
+            answer = await self._leaf_port(fabric, candidate, summary, run.deadline)
             if answer.kind is LookupKind.RESOLVED:
                 if candidate != mac:
                     logger.info("aci.mac_fixed", reported=mac, used=candidate, leaf=answer.leaf)
@@ -615,7 +682,8 @@ class AciMappingService:
             run.summary.interface_cached += 1
             return InterfaceInfo(InterfaceKind.OK, run.cached_ports[key])
         async with run.port_gate:
-            if self._clock() >= run.deadline:
+            # Ports are not rate-limited: waits may spend the whole budget, so allow a little more.
+            if self._clock() >= run.deadline + _PORT_GRACE_SECONDS:
                 return InterfaceInfo(InterfaceKind.FAILED, {}, "lookup budget spent")
             info = await self._fabric.interface_info(fabric, dn, interface_arg(port))
         run.summary.interface_fetched += 1
@@ -967,7 +1035,7 @@ class AciMappingService:
             logger.warning(
                 "aci.mac_lookups_skipped",
                 skipped=summary.mac_skipped,
-                reason="budget spent or every BCS account rate-limited; kept last known, next run",
+                reason="lookup budget spent, or no account could answer; kept last known, next run",
             )
 
         # After the never-seen MACs: these already have an answer.

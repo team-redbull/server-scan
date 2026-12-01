@@ -72,9 +72,9 @@ exercised against the real BCS by this repo**: the client is built from the brie
   a few minutes short of expiry and would be reused, leaving a port's AEP and mode up to two weeks old.
   `/interface_info` is not rate-limited, and a day still covers a rerun after a killed job.
 - **A lookup budget:** `INVENTORY_ACI_LOOKUP_BUDGET_SECONDS` (36000), counted from the start of the run, stops
-  starting new MAC and `interface_info` lookups, so a slow run still writes what it resolved before
-  `activeDeadlineSeconds`; the rest keep their last-known data and are retried next week. The chart refuses a budget
-  less than an hour below the deadline.
+  starting new MAC lookups and rate-limit waits (`interface_info`, which is not limited, gets 30 minutes more), so a
+  slow run still writes what it resolved before `activeDeadlineSeconds`; the rest keep their last-known data and are
+  tried again by the next run. The chart refuses a budget less than an hour below the deadline.
 - **Exit codes:** 0 done (per-server problems are `aci.server_error` log lines); 1 no BCS account could log in, or
   no non-excluded Dell server was read (no BMC host, unmapped site or failed iDRAC read, in any mix); 2 the
   configuration is incomplete or malformed, including a non-`https` BCS URL or an unreadable CA file (the message
@@ -127,7 +127,7 @@ From the operator's brief (the ~750-server run) unless marked otherwise; `app.do
 - **`/leaf_port_by_mac` is rate-limited per username, 10 a minute and 50 an hour, per BCS pod.** Each account keeps
   its own JWT and pacing: 20 s between calls to start, shrinking ×0.95 on success to a 15 s floor, growing ×1.6 on a
   429 to a 90 s ceiling, plus a 70 s cooldown after a 429, which also rotates to the next ready account. When every
-  account answers 429 the lookup is skipped (never cached) and retried next week. More accounts
+  account answers 429 the job waits and tries the same MAC again (2026-12-01 update on waiting). More accounts
   (`INVENTORY_ACI_BCS_ACCOUNTS`) are the only way to go faster. `/interface_info` is not limited (4 at once).
 - **Login answers `{"answer": "<jwt>"}`; a rejected one answers `{"answer": "false"}`**, or a 401/403, which disables that account
   until its password is changed. A 5xx, a 429, a timeout or an unexpected body does not at once: the account waits 70 s
@@ -243,3 +243,19 @@ even if a later rewrite of it conflicts.
 
 **Found in review, outside this job:** `httpcore`'s DEBUG trace prints response headers, so any Redfish run at
 `logLevel: DEBUG` logged session `X-Auth-Token`s. `configure_logging` now pins that logger to INFO.
+
+## Update 2026-12-01: a rate limit on every account is waited out
+
+The first live run logged `lookup skipped ... every BCS account was rate-limited` (operator): once every account had
+answered 429, that MAC was given up for the week, and the next one usually hit the same wall, with hours of budget
+left. Now `AciMappingService` waits 70 s, then 300 s, then 600 s for each further try, and sends the same MAC again;
+the next MAC starts at 70 s. The pause is slept in 60 s steps, re-reading the credentials after each, and ends at once
+when they change, so adding a user unblocks a waiting run. A pause that would pass the lookup budget is not taken: the
+MAC is skipped as before and the server is still written. Only a real 429 is waited for (`LeafPort.rate_limited`);
+accounts that are rejected or cannot log in are skipped, and no longer reported as "rate-limited". Each pause logs
+`aci.waiting_for_rate_limit` (MAC, seconds, budget left); `run_completed` adds `rate_limit_waits` and
+`rate_limit_wait_seconds`.
+
+The pauses grow because it is unknown whether BCS counts a rejected request against its hourly window. Waiting does not
+raise the limit: at 50 an hour, one account resolves about 500 MACs in a 10 h budget. Successful lookups are cached, so
+the next run (or "Run job") continues with the rest.

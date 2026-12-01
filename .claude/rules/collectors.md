@@ -232,7 +232,8 @@ the global and filter on the override, silently.
   per account (10/min, 50/h), so never call it outside the paced client, and never cache a miss or a skip.
   Each server is written as resolved: the 4-at-once cached phase must never call `leaf_port` (no lock guards
   it; a port error defers the server to a one-at-a-time phase). Credentials are re-read from mounted files mid-run; a
-  BCS login goes through the account's lock and cooldown (a rejection disables), never a bare retry. One server never aborts the run (reader, build, write are each contained), a CAS conflict rebuilds over the fresh
+  BCS login goes through the account's lock and cooldown (a rejection disables), never a bare retry. A 429 from every
+  account is waited out and the same MAC retried (`LeafPort.rate_limited`), never skipped while budget remains. One server never aborts the run (reader, build, write are each contained), a CAS conflict rebuilds over the fresh
   `aci`, an iDRAC body with no `Members` is a failed read, and a BCS body is never stored (fixed sentences only).
   A linked NIC's cached MAC is verified after `macCacheDays` (spread by `mac_is_due`) or when its port errors; a skipped
   verification keeps the cached answer, a miss deletes it. The interface cache must live less than the schedule.
