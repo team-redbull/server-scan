@@ -2091,7 +2091,7 @@ cached, so an external write shows on the next request. The SPA's `/confs` page
 (`features/confs/`) filters in the browser, sums the GPU list per model (falling
 back to `gpu_count` when the list is empty), shows a disk group as count, size
 and type and an adapter group as count, ports and speed (the writer records no
-disk or adapter model), and shows `ram.total_gib` 0 as a failed scan, not 0 GiB.
+disk or adapter model), and shows `ram.total_gib` 0 as a failed scan, not 0 GiB. The optional `rack_units` (height in U, `null` when the writer stores none) is a Size column, `2U`, and is searched.
 
 ## Available servers: read it, or take it (ADR-0032, ADR-0063)
 

@@ -6,6 +6,7 @@ import type { Conf } from "@/api/confs";
 import { ConfsPage } from "@/features/confs/ConfsPage";
 import {
   formatKb,
+  formatRackUnits,
   formatTb,
   gpuEntries,
   groupByModel,
@@ -52,10 +53,15 @@ const UNMAPPED_CONF = conf({
   disks: [{ count: 2, type: "unknown", capacity_tb: 0.96 }],
 });
 
-const RESPONSE = { items: [conf({}), GPU_CONF, UNMAPPED_CONF], unreadable: ["CONF-99"] };
+const RESPONSE = {
+  items: [conf({ rack_units: 1 }), GPU_CONF, UNMAPPED_CONF],
+  unreadable: ["CONF-99"],
+};
 
 function renderPage() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
     <QueryClientProvider client={queryClient}>
       <ConfsPage />
@@ -70,7 +76,11 @@ describe("ConfsPage", () => {
       vi.fn((input: string) => {
         const url = new URL(input, "http://localhost");
         if (url.pathname === "/api/v1/confs") {
-          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(RESPONSE) });
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve(RESPONSE),
+          });
         }
         throw new Error(`unexpected request to ${url.pathname}`);
       }),
@@ -87,7 +97,23 @@ describe("ConfsPage", () => {
     expect(await screen.findByText("CONF200")).toBeInTheDocument();
     expect(screen.getByText("CONF202")).toBeInTheDocument();
     expect(screen.getByText("3 confs")).toBeInTheDocument();
-    expect(screen.queryByRole("columnheader", { name: "Servers" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("columnheader", { name: "Servers" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the height in a Size column and a muted gap when a conf has none", async () => {
+    renderPage();
+
+    expect(
+      await screen.findByRole("columnheader", { name: "Size" }),
+    ).toBeInTheDocument();
+    const sized = (await screen.findByText("CONF200")).closest(
+      "tr",
+    ) as HTMLElement;
+    expect(within(sized).getByText("1U")).toBeInTheDocument();
+    const unsized = screen.getByText("CONF202").closest("tr") as HTMLElement;
+    expect(within(unsized).queryByText(/\dU$/)).not.toBeInTheDocument();
   });
 
   it("shows the grouped GPUs and VRAM per GPU", async () => {
@@ -96,7 +122,9 @@ describe("ConfsPage", () => {
     const row = (await screen.findByText("CONF202")).closest("tr");
     expect(row).not.toBeNull();
     expect(within(row as HTMLElement).getByText(/8×/)).toBeInTheDocument();
-    expect(within(row as HTMLElement).getByText("141 GB each")).toBeInTheDocument();
+    expect(
+      within(row as HTMLElement).getByText("141 GB each"),
+    ).toBeInTheDocument();
   });
 
   it("marks a conf with no part number as unmapped and names the unreadable ones", async () => {
@@ -110,18 +138,24 @@ describe("ConfsPage", () => {
     renderPage();
     await screen.findByText("CONF200");
 
-    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "h200" } });
+    fireEvent.change(screen.getByLabelText("Search"), {
+      target: { value: "h200" },
+    });
 
     expect(screen.getByText("CONF202")).toBeInTheDocument();
     expect(screen.queryByText("CONF200")).not.toBeInTheDocument();
-    expect(screen.getByText("1 of 3 confs", { exact: false })).toBeInTheDocument();
+    expect(
+      screen.getByText("1 of 3 confs", { exact: false }),
+    ).toBeInTheDocument();
   });
 
   it("expands a row into its full spec", async () => {
     renderPage();
     await screen.findByText("CONF-21");
 
-    fireEvent.click(screen.getByRole("button", { name: "Show details of CONF-21" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show details of CONF-21" }),
+    );
 
     expect(screen.getByText("not read (DIMM read failed)")).toBeInTheDocument();
     expect(screen.getByText(/L3 48 MB/)).toBeInTheDocument();
@@ -144,7 +178,9 @@ describe("ConfsPage", () => {
     renderPage();
     await screen.findByText("CONF200");
 
-    fireEvent.click(screen.getByRole("button", { name: "Show details of CONF200" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show details of CONF200" }),
+    );
 
     expect(screen.queryByText(/GPUs \(0\)/)).not.toBeInTheDocument();
     expect(screen.queryByText(/VRAM/)).not.toBeInTheDocument();
@@ -152,7 +188,9 @@ describe("ConfsPage", () => {
   });
 
   it("shows a RAM total of 0 as a failed scan, not 0 GiB", async () => {
-    const failed = conf({ ram: { total_gib: 0, dimms: 0, per_dimm_gb: 0, type: [] } });
+    const failed = conf({
+      ram: { total_gib: 0, dimms: 0, per_dimm_gb: 0, type: [] },
+    });
     vi.stubGlobal(
       "fetch",
       vi.fn(() =>
@@ -165,7 +203,9 @@ describe("ConfsPage", () => {
     );
     renderPage();
 
-    expect(await screen.findByText("not read (scan failed)")).toBeInTheDocument();
+    expect(
+      await screen.findByText("not read (scan failed)"),
+    ).toBeInTheDocument();
     expect(screen.queryByText("0 GiB")).not.toBeInTheDocument();
   });
 });
@@ -185,7 +225,9 @@ describe("conf formatting", () => {
   });
 
   it("falls back to the GPU count when the writer lists no GPU entries", () => {
-    expect(gpuEntries(conf({ gpus: [], gpu_count: 8 }))).toEqual([{ count: 8, model: "unknown" }]);
+    expect(gpuEntries(conf({ gpus: [], gpu_count: 8 }))).toEqual([
+      { count: 8, model: "unknown" },
+    ]);
     expect(gpuEntries(conf({}))).toEqual([]);
   });
 
@@ -198,7 +240,28 @@ describe("conf formatting", () => {
 
   it("keeps the API's order and matches every search term", () => {
     const items = RESPONSE.items;
-    expect(visibleConfs(items, "").map((c) => c.conf_id)).toEqual(["CONF200", "CONF202", "CONF-21"]);
-    expect(visibleConfs(items, "r650 h200").map((c) => c.conf_id)).toEqual(["CONF202"]);
+    expect(visibleConfs(items, "").map((c) => c.conf_id)).toEqual([
+      "CONF200",
+      "CONF202",
+      "CONF-21",
+    ]);
+    expect(visibleConfs(items, "r650 h200").map((c) => c.conf_id)).toEqual([
+      "CONF202",
+    ]);
+  });
+
+  it("shows the height as nU, or nothing when the conf records none", () => {
+    expect(formatRackUnits(conf({ rack_units: 2 }))).toBe("2U");
+    expect(formatRackUnits(conf({ rack_units: null }))).toBeNull();
+    expect(formatRackUnits(conf({ rack_units: 0 }))).toBeNull();
+    expect(formatRackUnits(conf({}))).toBeNull();
+  });
+
+  it("finds a conf by its height", () => {
+    const items = [
+      conf({ conf_id: "A", rack_units: 2 }),
+      conf({ conf_id: "B", rack_units: 1 }),
+    ];
+    expect(visibleConfs(items, "2u").map((c) => c.conf_id)).toEqual(["A"]);
   });
 });

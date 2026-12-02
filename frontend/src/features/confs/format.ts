@@ -16,13 +16,22 @@ export function groupByModel(entries: { count: number; model: string }[]) {
  * entry of `gpu_count` with the model `"unknown"`. */
 export function gpuEntries(conf: Conf): { count: number; model: string }[] {
   const grouped = groupByModel(conf.gpus);
-  if (grouped.length === 0 && conf.gpu_count > 0) return [{ count: conf.gpu_count, model: UNKNOWN }];
+  if (grouped.length === 0 && conf.gpu_count > 0)
+    return [{ count: conf.gpu_count, model: UNKNOWN }];
   return grouped;
 }
 
 /** Whether the conf records a VRAM size; a GPU-less conf stores `null` or `0`. */
 export function hasVram(conf: Conf): boolean {
   return conf.gpu_vram_gb !== null && conf.gpu_vram_gb > 0;
+}
+
+/** `2U`, or null when the conf records no height (absent, null or not above 0). */
+export function formatRackUnits(conf: Conf): string | null {
+  const units = conf.rack_units;
+  return units !== null && units !== undefined && units > 0
+    ? `${String(units)}U`
+    : null;
 }
 
 /** A capacity in TB as the shortest exact text: `1.92 TB`, `8 TB`. */
@@ -43,7 +52,10 @@ export function formatKb(kb: number): string {
 
 /** Every drive's capacity added up, in TB. */
 export function totalStorageTb(conf: Conf): number {
-  return conf.disks.reduce((sum, disk) => sum + disk.count * disk.capacity_tb, 0);
+  return conf.disks.reduce(
+    (sum, disk) => sum + disk.count * disk.capacity_tb,
+    0,
+  );
 }
 
 /** The text a conf is searched by: ids, component models and disk types. */
@@ -52,6 +64,7 @@ export function searchText(conf: Conf): string {
     conf.conf_id,
     conf.part_number ?? "",
     conf.model,
+    formatRackUnits(conf) ?? "",
     conf.cpu.model,
     conf.cpu.vendor ?? "",
     ...conf.ram.type,

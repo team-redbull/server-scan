@@ -7,6 +7,8 @@ export interface Conf {
   /** `null` when the conf has no catalog match (an unmapped conf). */
   part_number: string | null;
   model: string;
+  /** Height in rack units; absent or `null` when the writer did not record it. */
+  rack_units?: number | null;
   cpu: {
     model: string;
     vendor: string | null;

@@ -78,6 +78,24 @@ class _Row:
     adapters: tuple[tuple[int, tuple[int, float]], ...]
 
 
+# Height in U by model; a model not listed (a blade, a scan that never read it) stores none.
+_RACK_UNITS: dict[str, int] = {
+    "PowerEdge R650": 1,
+    "PowerEdge R750": 2,
+    "PowerEdge R6515": 1,
+    "UCS C220 M6": 1,
+    "UCS C240 M6": 2,
+    "ProLiant DL360 Gen11": 1,
+    "ProLiant DL380 Gen11": 2,
+    "ProLiant DL325 Gen11": 1,
+    "ProLiant DL380 Gen10": 2,
+    "ProLiant DL360 Gen10": 1,
+    "ThinkSystem SR650 V3": 2,
+    "SYS-221H-TNR": 2,
+    "AS-2125HS-TNR": 2,
+}
+
+
 _DDR4 = ("DDR4",)
 _DDR5 = ("DDR5",)
 
@@ -147,6 +165,7 @@ def _conf(row: _Row) -> Conf:
         conf_id=row.conf_id,
         part_number=row.part_number,
         model=row.model,
+        rack_units=_RACK_UNITS.get(row.model),
         cpu=ConfCpu(
             model=row.cpu,
             vendor=cpu.vendor,

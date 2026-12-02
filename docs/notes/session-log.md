@@ -8,6 +8,15 @@ is the narrative a session reads to pick up where the last one stopped.
 
 ---
 
+**2026-12-02 — eight ACI job knobs are Helm values and live-editable (ADR-0073 update 2026-12-02).**
+Moved to `docs/notes/session-log.md`: down NICs keep their data, the two Dell critical rules, the live ACI recheck (PR #52).
+
+**Branch `feat/aci-cached-server-concurrency`** (stacked on PR #52). `aci.cachedServerConcurrency`, `interfaceConcurrency`,
+`rateLimitWaitsSeconds`, `portErrorGraceSeconds`, `writeAttempts`, `credentialReloadSeconds`, `maxBadLogins` and
+`bcsTimeoutSeconds` render ConfigMap `<release>-aci-tuning` (mounted at `/etc/aci-tuning`, no subPath); `AciTuning`
+re-reads each file on every use, so `oc edit configmap` changes a running job. Argo or `helm upgrade` resets it. A new
+knob goes in `app.infrastructure.aci.tuning`, `serverScan.aciTuning` (`_helpers.tpl`), `values.yaml`, `.env.example`, ADR-0073.
+
 **2026-12-02 — down NICs keep their data, two critical rules, live ACI recheck (ADR-0073 update 2026-12-02).**
 Moved to `docs/notes/session-log.md`: the first-live-run fixes (PR #51, released as 7.5.0: `/mac_location` fallback,
 `network.not_trunk`, search by leaf; upgrade collectors before server-scan once, drop `aci_interface_cache`).
