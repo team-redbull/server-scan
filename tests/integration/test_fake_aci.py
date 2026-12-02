@@ -68,7 +68,8 @@ async def test_nic_fqdds_come_from_the_servers_own_nic_interfaces(
             for i in server.network.interfaces
             if i.name.startswith("NIC.") and i.link_state is not LinkState.DOWN
         ]
-        assert [n.nic_fqdd for n in server.aci.nics] == up
+        assert [n.nic_fqdd for n in server.aci.nics[:-1]] == up
+        assert server.aci.nics[-1].nic_fqdd.startswith("iDRAC.Embedded.1")
 
 
 async def test_every_status_and_shape_appears_across_the_sample(
