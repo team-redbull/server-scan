@@ -40,6 +40,7 @@ from app.api.v1.servers import router as servers_router
 from app.api.v1.sites import router as sites_router
 from app.api.v1.skill import router as skill_router
 from app.api.v1.tokens import router as tokens_router
+from app.application.services.aci_setup import build_live_refresh
 from app.application.services.audit_service import AuditService
 from app.application.services.bootstrap import (
     ensure_default_classification_rules,
@@ -157,6 +158,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         min_interval_seconds=settings.metrics_fleet_refresh_seconds,
     )
 
+    app.state.aci_live = build_live_refresh(settings, mongo)
+
     redis = RedisClientHolder(settings)
     await redis.connect()
     app.state.redis = redis
@@ -175,6 +178,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await watch
         # Before the clients close — see `singleflight.drain`.
         await drain_singleflight()
+        if app.state.aci_live is not None:
+            await app.state.aci_live.aclose()
         await redis.close()
         await mongo.close()
         if isinstance(app.state.job_runner, KubernetesJobRunner):

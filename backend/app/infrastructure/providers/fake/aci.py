@@ -189,7 +189,10 @@ def aci_for(server: Server) -> ServerAci | None:
         rng.randrange(1, 20),
     )
     own_mac = rng.random() < _OWN_MAC_SHARE
-    nics = [_nic(fqdd, index, rng, fabric=fabric, pair=pair) for index, fqdd in enumerate(up)]
+    idrac = "iDRAC.Embedded.1-1" if rng.random() < 0.5 else "iDRAC.Embedded.1"
+    nics = [
+        _nic(fqdd, index, rng, fabric=fabric, pair=pair) for index, fqdd in enumerate([*up, idrac])
+    ]
     if own_mac:
         nics = [_by_own_mac(n, rng) if n.status is AciNicStatus.OK else n for n in nics]
     return ServerAci(observed_at=observed_at, fabric=fabric, nics=nics)

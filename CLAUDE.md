@@ -301,7 +301,7 @@ long form of each entry is in the 2026-09-13 archive.
 - **`Server.aci` is written only by the weekly ACI job** (ADR-0073, `tools.collect_aci`, not a provider; CronJob `aci-map`
   in the `server-scan` chart, never the collectors chart, which is only for what collects servers). It writes each server as
   it resolves it and re-reads its credentials from mounted files (never move them back to `envFrom` or a `subPath`): revision CAS,
-  skipped when unchanged; `IngestService` carries it forward and "Fetch now"/`/servers/available` never re-read it (the BCS
+  skipped when unchanged; `IngestService` carries it forward and "Fetch now"/`/servers/available` re-read it only with `aci.liveRecheck` and never call a limited BCS lookup (the BCS
   lookup is rate-limited per account). A server's fabric comes only from `INVENTORY_ACI_SITE_FABRIC_MAP`; unmapped = skipped.
   The MAC cache is re-verified by age (90 d, spread) and on a port error. Port details are never cached; the `interface` argument is the port whole (`1/5`, never `5`), and each
   lookup opens a new connection with no cookies (the BCS limit is per pod). A hosted-cluster Dell server with a NIC
@@ -491,12 +491,11 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-12-01 — fixes from the first live ACI run (7.4.0), ADR-0073 live-run update.**
-Moved to `docs/notes/session-log.md`: server-by-server writes and live credential reload (PR #50, released as 7.4.0).
+**2026-12-02 — down NICs keep their data, two critical rules, live ACI recheck (ADR-0073 update 2026-12-02).**
+Moved to `docs/notes/session-log.md`: the first-live-run fixes (PR #51, released as 7.5.0: `/mac_location` fallback,
+`network.not_trunk`, search by leaf; upgrade collectors before server-scan once, drop `aci_interface_cache`).
 
-**Branch `fix/aci-first-live-run` (one PR, awaiting the operator's go-ahead to open it).** Plain ports sent whole,
-new connection per lookup, 36 s gap, one retry, interface cache gone (drop `aci_interface_cache` by hand);
-`/mac_location` fallback for iDRACs with no switch-connection view; `network.not_trunk`; search by leaf/switch MAC.
-
-**Next, agreed with the operator:** the live recheck on refresh and `/servers/available` (iDRAC + `/interface_info`,
-never a rate-limited lookup).
+**Branch `feat/aci-down-nics-live-recheck`.** A link-down NIC is looked up and keeps its details; the Connectivity tab
+shows host NICs then the iDRAC port; `network.idrac_link_down` and `network.aci_fewer_than_two_nics_up` (Dell, CRITICAL);
+"Fetch now" and `/servers/available` re-read `aci` through `AciLiveRefresh` when `aci.liveRecheck.enabled` (off by
+default: it mounts the BCS accounts into the API pod). Not verified on real hardware.

@@ -21,7 +21,7 @@ import structlog
 from pydantic import TypeAdapter
 
 from app.application.services.pipeline import health_change_data, health_from_state
-from app.domain.models.aci import AciNic, ServerAci
+from app.domain.models.aci import AciNic, AciNicStatus, ServerAci
 from app.domain.models.audit_event import Actor, ActorType, EventType
 from app.domain.models.health_policy import HealthPolicy
 from app.domain.models.server import Server
@@ -193,7 +193,6 @@ class AciRunSummary:
         mac_lookups (int): MACs sent to BCS.
         mac_misses (int): MACs the fabric does not know.
         mac_skipped (int): Lookups skipped (429 on every account, budget, transport).
-        stale_skipped (int): Link-down NICs not looked up.
         interface_fetched (int): Ports read from BCS.
         written (int): Servers whose `aci` was written (or would be, in a dry run).
         unchanged (int): Servers whose `aci` content was already current.
@@ -218,7 +217,6 @@ class AciRunSummary:
     mac_lookups: int = 0
     mac_misses: int = 0
     mac_skipped: int = 0
-    stale_skipped: int = 0
     interface_fetched: int = 0
     written: int = 0
     unchanged: int = 0
@@ -253,6 +251,16 @@ class _Target:
     counted: set[str] = field(default_factory=set)
     original: list[AciNic] = field(default_factory=list)
 
+    @property
+    def cabled(self) -> set[str]:
+        """
+        The FQDDs this server's stored `aci` already lists.
+
+        Returns:
+            set[str]: A link-down port is looked up only when it is one of these.
+        """
+        return {nic.nic_fqdd for nic in self.original}
+
 
 @dataclass(slots=True)
 class _Run:
@@ -262,7 +270,7 @@ class _Run:
     Attributes:
         summary (AciRunSummary): Counted into.
         deadline (float): Monotonic time after which no BCS read starts.
-        macs (dict): (fabric, MAC) -> answer so far; a link-down NIC with no cached one absent.
+        macs (dict): (fabric, MAC) -> answer so far; a MAC not yet answered is absent.
         pending (dict): Never-seen (fabric, MAC) still to look up -> candidate MACs.
         unverified (dict): Answered from cache and not re-checked -> the cached MAC.
         due (dict): Of those, old enough to re-check this run.
@@ -526,8 +534,7 @@ class AciMappingService:
                     continue
                 key = (target.fabric, normalize_mac(conn.lookup_mac))
                 if conn.server_mac is not None:
-                    if conn.stale:
-                        run.summary.stale_skipped += 1
+                    if conn.stale and conn.fqdd not in target.cabled:
                         continue
                     target.keys.append(key)
                     run.pending.setdefault(key, [key[1]])
@@ -555,8 +562,6 @@ class AciMappingService:
                     run.unverified[key] = hit
                     if mac_is_due(cache_key, resolved_at, now, self._config.mac_max_age):
                         run.due[key] = hit
-                elif conn.stale:
-                    run.summary.stale_skipped += 1
                 else:
                     run.pending[key] = candidates
         run.lookups_planned = len(run.pending)
@@ -1014,6 +1019,73 @@ class AciMappingService:
             logger.exception("aci.server_failed", server=_name(target.doc))
             self._error(run.summary, "write", _name(target.doc), f"{type(exc).__name__}: {exc}")
 
+    async def refresh_server(self, server: Server, *, timeout_seconds: float) -> Server | None:
+        """
+        Re-read one Dell server's iDRAC and port details now, asking BCS nothing rate-limited.
+
+        A MAC the cache knows keeps its port, a port is read again (not limited), and a MAC the
+        job has never resolved keeps its stored answer until the weekly run (ADR-0073).
+
+        Args:
+            server (Server): The stored server.
+            timeout_seconds (float): The budget for the port reads.
+
+        Returns:
+            Server | None: The server as stored after a rewrite, or None when nothing changed.
+        """
+        self._policies = None
+        doc = {
+            "_id": server.id,
+            "name": server.name,
+            "site_id": server.site_id,
+            "network": {"bmc": {"host": server.network.bmc.host}},
+            "revision": server.revision,
+            "aci": server.aci.model_dump(mode="json") if server.aci else None,
+        }
+        summary = AciRunSummary()
+        run = _Run(summary=summary, deadline=self._clock() + timeout_seconds)
+        try:
+            async with asyncio.timeout(timeout_seconds):
+                target = await self._read_live(doc, run)
+                interfaces = await self._interfaces(target, run) if target else {}
+        except TimeoutError:
+            logger.warning("aci.live_refresh_timeout", server=server.name)
+            return None
+        if target is None:
+            return None
+        await asyncio.shield(self._write(target, run.macs, interfaces, summary))
+        return await self._repo.get_by_id(server.id) if summary.written else None
+
+    async def _read_live(self, doc: dict[str, Any], run: _Run) -> _Target | None:
+        """
+        Read one server's iDRAC and answer its MACs from the cache and its stored `aci` only.
+
+        Args:
+            doc (dict[str, Any]): The server's projection.
+            run (_Run): Filled in; every uncached MAC is `SKIPPED`.
+
+        Returns:
+            _Target | None: The server, or None when it cannot be scanned.
+        """
+        summary = run.summary
+        targets = await self._read_switches(self._select([doc], summary), summary)
+        if not targets:
+            return None
+        target = targets[0]
+        await self._plan(targets, run)
+        stored = {nic.server_mac: nic for nic in target.original if nic.server_mac}
+        for key in list(run.pending):
+            nic = stored.get(key[1])
+            if key in run.by_location and nic and nic.status is AciNicStatus.OK and nic.port:
+                run.macs[key] = LeafPort(LookupKind.RESOLVED, leaf=nic.leaf, port=nic.port)
+            else:
+                run.macs[key] = LeafPort(LookupKind.SKIPPED, detail="live recheck: no BCS lookup")
+        run.pending.clear()
+        run.due.clear()
+        run.unverified.clear()
+        await self._refresh()
+        return target
+
     async def _recheck_due(self, targets: list[_Target], run: _Run) -> None:
         """
         Re-check old cache entries one by one, rewriting a changed server at once.
@@ -1101,7 +1173,7 @@ class AciMappingService:
             1
             for t in targets
             for c in t.connections
-            if c.lookup_mac and not (c.server_mac and c.stale)
+            if c.lookup_mac and not (c.server_mac and c.stale and c.fqdd not in t.cabled)
         )
         logger.info(
             "aci.phase_idrac_done",

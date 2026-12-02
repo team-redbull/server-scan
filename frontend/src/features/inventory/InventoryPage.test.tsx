@@ -556,8 +556,9 @@ describe("InventoryPage", () => {
     await waitFor(() => {
       expect(screen.getByText("ucs-cisco-worker-002")).toBeInTheDocument();
     });
-    const box =
-      screen.getByPlaceholderText<HTMLInputElement>("Name, serial, leaf…");
+    const box = screen.getByPlaceholderText<HTMLInputElement>(
+      "Name, serial, leaf…",
+    );
     fireEvent.change(box, { target: { value: "isco" } });
     await waitFor(() => {
       expect(router.state.location.search).toContain("search=isco");
@@ -894,7 +895,7 @@ describe("InventoryPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("has no Type dropdown, but a server_type link still filters and shows a removable chip", async () => {
+  it("has a Type dropdown, and a server_type link filters and shows a removable chip", async () => {
     mockRows(() =>
       jsonResponse(
         rowsResponse([
@@ -910,7 +911,7 @@ describe("InventoryPage", () => {
     );
     renderInventoryPage("/?server_type=vm");
     await screen.findByText("kv-vm-001");
-    expect(screen.queryByLabelText("Type")).not.toBeInTheDocument();
+    expect(document.getElementById("filter-type")).toBeInTheDocument();
     expect(screen.queryByText("ocp-dell-worker-001")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Type VM/ })).toBeInTheDocument();
   });

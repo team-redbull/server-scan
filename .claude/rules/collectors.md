@@ -235,7 +235,7 @@ the global and filter on the override, silently.
   BCS login goes through the account's lock and cooldown (a rejection disables), never a bare retry. A 429 from every
   account is waited out and the same MAC retried (`LeafPort.rate_limited`), never skipped while budget remains. One server never aborts the run (reader, build, write are each contained), a CAS conflict rebuilds over the fresh
   `aci`, an iDRAC body with no `Members` is a failed read, and a BCS body is never stored (fixed sentences only).
-  A linked NIC's cached MAC is verified after `macCacheDays` (spread by `mac_is_due`) or when its port errors; a skipped
+  A link-down NIC is looked up like any other (its data stays, `link_down`); "Fetch now" and `/servers/available` re-read `aci` through `AciLiveRefresh` only when `INVENTORY_ACI_LIVE_RECHECK_ENABLED`, and never call a limited lookup (`AciMappingService.refresh_server`). A linked NIC's cached MAC is verified after `macCacheDays` (spread by `mac_is_due`) or when its port errors; a skipped
   verification keeps the cached answer, a miss deletes it. Port details are never cached. Send `interface_info` the port whole (`1/5`); each lookup uses a new connection with
   no cookies and a 36 s per-account gap (the limit is per BCS pod); a 5xx or timeout is retried once. A 404 on `DellSwitchConnections` means the newer path,
   usually empty: then the NICs' own MACs and `/mac_location` (uncached; `mac_not_learned` is normal, never an error).

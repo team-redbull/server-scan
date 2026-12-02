@@ -421,7 +421,7 @@ def build_nic(
 
     Args:
         conn (SwitchConnection): The iDRAC's reading.
-        lookup (LeafPort | None): The MAC lookup; None when it was not attempted (stale, no MAC).
+        lookup (LeafPort | None): The MAC lookup; None when it was not attempted (no MAC).
         info (InterfaceInfo | None): `interface_info` for the resolved port, if fetched.
         previous (AciNic | None): The stored entry for this FQDD.
 
@@ -468,6 +468,14 @@ def build_nic(
         detail = None if conn.stale or lookup is None else lookup.detail
         return base.model_copy(update={"status": status, "error": detail})
     if lookup.kind is LookupKind.MISS:
+        if conn.stale and same_mac and previous is not None:
+            return previous.model_copy(
+                update={
+                    "switch_port_mac": base.switch_port_mac,
+                    "stale": True,
+                    "status": AciNicStatus.LINK_DOWN,
+                }
+            )
         status = AciNicStatus.LINK_DOWN if conn.stale else AciNicStatus.UNRESOLVED
         return base.model_copy(update={"status": status, "error": lookup.detail})
     return _resolved_nic(base, conn, lookup, info, previous)
@@ -557,7 +565,7 @@ def _build_own_mac_nic(
 
     Args:
         conn (SwitchConnection): The iDRAC's reading, `server_mac` set.
-        lookup (LeafPort | None): The `/mac_location` answer; None for a link-down NIC.
+        lookup (LeafPort | None): The `/mac_location` answer; None when it was not asked.
         info (InterfaceInfo | None): `interface_info`, when the answer named a port.
         previous (AciNic | None): The stored entry for this FQDD.
 
@@ -577,24 +585,24 @@ def _build_own_mac_nic(
     known = None
     if previous is not None and previous.server_mac in (None, conn.server_mac):
         known = previous.model_copy(update={"server_mac": conn.server_mac})
-    if conn.stale:
-        if known is None:
-            return base.model_copy(update={"status": AciNicStatus.LINK_DOWN})
-        return known.model_copy(update={"stale": True, "status": AciNicStatus.LINK_DOWN})
+    down = {"stale": True, "status": AciNicStatus.LINK_DOWN}
     if lookup is None or lookup.kind is LookupKind.SKIPPED:
+        if conn.stale:
+            return (known or base).model_copy(update=down)
         return _kept_up_nic(base, known, lookup.detail if lookup else None)
     if lookup.kind is LookupKind.MISS:
-        silent = {"status": AciNicStatus.MAC_NOT_LEARNED, "error": None}
+        silent = down if conn.stale else {"status": AciNicStatus.MAC_NOT_LEARNED, "error": None}
         if known is not None and known.leaf:
             return known.model_copy(update={**silent, "stale": True})
         return base.model_copy(update=silent)
     if lookup.vpc is not None:
+        status = AciNicStatus.LINK_DOWN if conn.stale else AciNicStatus.VPC_DUAL_HOMED
         return base.model_copy(
             update={
                 "leaf": lookup.leaf,
                 "leaf_dn": leaf_dn(lookup.leaf or ""),
                 "vpc_policy": lookup.vpc,
-                "status": AciNicStatus.VPC_DUAL_HOMED,
+                "status": status,
             }
         )
     return _resolved_nic(base, conn, lookup, info, known)

@@ -59,7 +59,7 @@ non-Dell; an excluded, unmapped-site or unreadable Dell keeps what it last had),
 or null, derived from the AEP name), `vpc_policy`, `static_bindings[]`, `lldp`, `cdp`, `stale`, `status`
 (`ok|link_down|unresolved|interface_error|vpc_dual_homed|mac_not_learned`; `vpc_dual_homed` has a leaf and
 `vpc_policy` but no port) and `error`. Text fields are the fabric's own words (`no aep on this interface`).
-`/servers/rows` carries only its `leaves` and `aci_macs`; no filter (use `search=` for a leaf or MAC); "Fetch now" does not re-read it.
+`/servers/rows` carries only its `leaves` and `aci_macs`; no filter (use `search=` for a leaf or MAC); "Fetch now" and the available recheck re-read it only when the operator enabled the live ACI recheck. A `link_down` NIC keeps its last switch details.
 `vm_host` is `{cluster_name, node_name}` for a KubeVirt VM (`node_name` null when stopped), null otherwise.
 `profile_deployment` is `{last_run_status, last_run_status_name}` (OME ids: 2060 `Completed`, 2070 `Failed`) for a
 Dell `OPENMANAGE` server, both null for any other collector; a `Failed` one makes `health.profile` and `overall` CRITICAL (ADR-0066).

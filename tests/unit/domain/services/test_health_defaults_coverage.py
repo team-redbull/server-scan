@@ -360,6 +360,8 @@ class TestManagerScopedDefaults:
             "No RAID 1 configured for the OS",
             "Only one network link up",
             "Server ports are not in trunk",
+            "iDRAC port link down",
+            "Fewer than two server NICs up in the fabric",
             "Profile deployment failed",
             "Virtual drive degraded",
             "Drive missing",

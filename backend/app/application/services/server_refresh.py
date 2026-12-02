@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from app.application.services.aci_live import AciLiveRefresh
 from app.application.services.audit_service import AuditService
 from app.application.services.available_servers import fetch_live
 from app.application.services.ingest import IngestService
@@ -44,6 +45,7 @@ class ServerRefreshService:
         ingest: IngestService,
         provider_factory: Callable[[ManagerType], ServerInventoryProvider],
         audit: AuditService,
+        aci_live: AciLiveRefresh | None = None,
     ) -> None:
         """
         Build the service for one request.
@@ -54,11 +56,13 @@ class ServerRefreshService:
             provider_factory (Callable[[ManagerType], ServerInventoryProvider]): Builds one
                 collector; raises `ManagerNotConfiguredError` when this process has no connection.
             audit (AuditService): Records `SERVER_REFRESHED`.
+            aci_live (AciLiveRefresh | None): Re-reads a Dell server's ACI data too, when on.
         """
         self._repo = repo
         self._ingest = ingest
         self._provider_factory = provider_factory
         self._audit = audit
+        self._aci_live = aci_live
 
     async def refresh(
         self, server_id: str, *, actor: Actor, request_id: str | None
@@ -115,6 +119,8 @@ class ServerRefreshService:
                 "the stored data is unchanged.",
                 details={"server_id": server_id, "manager_type": manager_type.value},
             )
+        if self._aci_live is not None:
+            fresh = await self._aci_live.refresh(fresh) or fresh
         changed = fresh.revision != server.revision
         await self._audit.record(
             EventType.SERVER_REFRESHED,

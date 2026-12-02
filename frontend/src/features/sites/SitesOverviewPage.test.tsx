@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -41,7 +47,7 @@ function site(
       by_health: {
         UNKNOWN: 0,
         HEALTHY: 0,
-       
+
         WARNING: 0,
         MAJOR: upi.by_health.MAJOR + hosted.by_health.MAJOR,
         CRITICAL: upi.by_health.CRITICAL + hosted.by_health.CRITICAL,
@@ -55,7 +61,9 @@ function site(
     },
     by_openshift_state: {
       AVAILABLE: available,
-      INSTALLED: breakdown({ total: upi.total + hosted.total - available.total }),
+      INSTALLED: breakdown({
+        total: upi.total + hosted.total - available.total,
+      }),
       INSTALLED_TO_INVENTORY: breakdown(),
     },
   };
@@ -81,13 +89,19 @@ function sumBreakdowns(records: Breakdown[]): Breakdown {
 
 const SITE_ITEMS = [
   site("tlv", "Tel Aviv", {
-    UPI: { total: 30, by_health: { UNKNOWN: 0, HEALTHY: 28, WARNING: 0, MAJOR: 0, CRITICAL: 2 } },
+    UPI: {
+      total: 30,
+      by_health: { UNKNOWN: 0, HEALTHY: 28, WARNING: 0, MAJOR: 0, CRITICAL: 2 },
+    },
     HOSTED_CLUSTER: { total: 12 },
     AVAILABLE: { total: 7 },
   }),
   site("nyc", "New York City", {
     UPI: { total: 5 },
-    HOSTED_CLUSTER: { total: 3, by_health: { UNKNOWN: 0, HEALTHY: 2, WARNING: 0, MAJOR: 0, CRITICAL: 1 } },
+    HOSTED_CLUSTER: {
+      total: 3,
+      by_health: { UNKNOWN: 0, HEALTHY: 2, WARNING: 0, MAJOR: 0, CRITICAL: 1 },
+    },
     AVAILABLE: { total: 2 },
   }),
 ];
@@ -98,13 +112,21 @@ const SITES_RESPONSE = {
     ...sumBreakdowns(SITE_ITEMS),
     by_installation_type: {
       UPI: sumBreakdowns(SITE_ITEMS.map((s) => s.by_installation_type.UPI)),
-      HOSTED_CLUSTER: sumBreakdowns(SITE_ITEMS.map((s) => s.by_installation_type.HOSTED_CLUSTER)),
+      HOSTED_CLUSTER: sumBreakdowns(
+        SITE_ITEMS.map((s) => s.by_installation_type.HOSTED_CLUSTER),
+      ),
       MCE: sumBreakdowns(SITE_ITEMS.map((s) => s.by_installation_type.MCE)),
-      UNCLASSIFIED: sumBreakdowns(SITE_ITEMS.map((s) => s.by_installation_type.UNCLASSIFIED)),
+      UNCLASSIFIED: sumBreakdowns(
+        SITE_ITEMS.map((s) => s.by_installation_type.UNCLASSIFIED),
+      ),
     },
     by_openshift_state: {
-      AVAILABLE: sumBreakdowns(SITE_ITEMS.map((s) => s.by_openshift_state.AVAILABLE)),
-      INSTALLED: sumBreakdowns(SITE_ITEMS.map((s) => s.by_openshift_state.INSTALLED)),
+      AVAILABLE: sumBreakdowns(
+        SITE_ITEMS.map((s) => s.by_openshift_state.AVAILABLE),
+      ),
+      INSTALLED: sumBreakdowns(
+        SITE_ITEMS.map((s) => s.by_openshift_state.INSTALLED),
+      ),
       INSTALLED_TO_INVENTORY: sumBreakdowns(
         SITE_ITEMS.map((s) => s.by_openshift_state.INSTALLED_TO_INVENTORY),
       ),
@@ -116,9 +138,12 @@ function renderPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const router = createMemoryRouter([{ path: "/", element: <SitesOverviewPage /> }], {
-    initialEntries: ["/"],
-  });
+  const router = createMemoryRouter(
+    [{ path: "/", element: <SitesOverviewPage /> }],
+    {
+      initialEntries: ["/"],
+    },
+  );
   return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -139,7 +164,11 @@ function stubSites(response: unknown): void {
   vi.stubGlobal(
     "fetch",
     vi.fn(() =>
-      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(response) }),
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve(response),
+      }),
     ),
   );
 }
@@ -174,22 +203,36 @@ describe("SitesOverviewPage", () => {
     expect(positions.every((p) => p >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
     expect(within(tlvCard).queryByText("KubeVirt")).not.toBeInTheDocument();
-    expect(within(tlvCard).getByText("Physical").parentElement).toHaveTextContent("6");
-    expect(within(tlvCard).getByText("VM").parentElement).toHaveTextContent("4");
+    expect(
+      within(tlvCard).getByText("Physical").parentElement,
+    ).toHaveTextContent("6");
+    expect(within(tlvCard).getByText("VM").parentElement).toHaveTextContent(
+      "4",
+    );
   });
 
   it("renders the fleet-wide cards from the backend's own fleet summary", async () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Across all sites" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Across all sites" }),
+      ).toBeInTheDocument();
     });
 
-    expect(within(card("Across all sites")).getByTestId("card-total")).toHaveTextContent("50");
-    expect(within(card("UPI")).getByTestId("card-total")).toHaveTextContent("35");
-    expect(within(card("Hosted cluster")).getByTestId("card-total")).toHaveTextContent("15");
+    expect(
+      within(card("Across all sites")).getByTestId("card-total"),
+    ).toHaveTextContent("50");
+    expect(within(card("UPI")).getByTestId("card-total")).toHaveTextContent(
+      "35",
+    );
+    expect(
+      within(card("Hosted cluster")).getByTestId("card-total"),
+    ).toHaveTextContent("15");
     // The fixture has no MCE servers; the card must still render at "0".
-    expect(within(card("MCE")).getByTestId("card-total")).toHaveTextContent("0");
+    expect(within(card("MCE")).getByTestId("card-total")).toHaveTextContent(
+      "0",
+    );
   });
 
   it("links each fleet-wide card to the matching pre-filtered server list", async () => {
@@ -200,12 +243,18 @@ describe("SitesOverviewPage", () => {
     });
 
     expect(card("Across all sites")).toHaveAttribute("href", "/servers");
-    expect(card("UPI")).toHaveAttribute("href", "/servers?installation_type=UPI");
+    expect(card("UPI")).toHaveAttribute(
+      "href",
+      "/servers?installation_type=UPI",
+    );
     expect(card("Hosted cluster")).toHaveAttribute(
       "href",
       "/servers?installation_type=HOSTED_CLUSTER",
     );
-    expect(card("MCE")).toHaveAttribute("href", "/servers?installation_type=MCE");
+    expect(card("MCE")).toHaveAttribute(
+      "href",
+      "/servers?installation_type=MCE",
+    );
     expect(card("Available")).toHaveAttribute(
       "href",
       "/servers?openshift_state=AVAILABLE",
@@ -220,10 +269,19 @@ describe("SitesOverviewPage", () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Available" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Available" }),
+      ).toBeInTheDocument();
     });
 
-    const names = ["Across all sites", "UPI", "Hosted cluster", "MCE", "Available", "Installed"];
+    const names = [
+      "Across all sites",
+      "UPI",
+      "Hosted cluster",
+      "MCE",
+      "Available",
+      "Installed",
+    ];
     const positions = names.map((name) =>
       Array.prototype.indexOf.call(document.querySelectorAll("a"), card(name)),
     );
@@ -234,11 +292,15 @@ describe("SitesOverviewPage", () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Available" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Available" }),
+      ).toBeInTheDocument();
     });
 
     // 7 in Tel Aviv + 2 in New York.
-    expect(within(card("Available")).getByTestId("card-total")).toHaveTextContent("9");
+    expect(
+      within(card("Available")).getByTestId("card-total"),
+    ).toHaveTextContent("9");
   });
 
   it("trusts the backend's fleet field rather than recomputing it from items", async () => {
@@ -274,10 +336,14 @@ describe("SitesOverviewPage", () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Across all sites" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Across all sites" }),
+      ).toBeInTheDocument();
     });
 
-    expect(within(card("Across all sites")).getByTestId("card-total")).toHaveTextContent("999");
+    expect(
+      within(card("Across all sites")).getByTestId("card-total"),
+    ).toHaveTextContent("999");
   });
 
   it("carries health into the installation-type cards", async () => {
@@ -305,15 +371,23 @@ describe("SitesOverviewPage", () => {
       { initialEntries: ["/"] },
     );
     render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
         <RouterProvider router={router} />
       </QueryClientProvider>,
     );
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Tel Aviv" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Tel Aviv" }),
+      ).toBeInTheDocument();
     });
 
-    fireEvent.click(within(card("Tel Aviv")).getByRole("link", { name: /in maintenance/ }));
+    fireEvent.click(
+      within(card("Tel Aviv")).getByRole("link", { name: /in maintenance/ }),
+    );
 
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/servers");
@@ -342,15 +416,23 @@ describe("SitesOverviewPage", () => {
       { initialEntries: ["/"] },
     );
     render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
         <RouterProvider router={router} />
       </QueryClientProvider>,
     );
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Tel Aviv" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Tel Aviv" }),
+      ).toBeInTheDocument();
     });
 
-    expect(within(card("Tel Aviv")).queryByRole("link", { name: /HPE/ })).not.toBeInTheDocument();
+    expect(
+      within(card("Tel Aviv")).getByRole("link", { name: /HPE/ }),
+    ).toBeInTheDocument();
 
     for (const [name, search] of [
       [/Dell/, "?site_id=tlv&vendor=dell"],
@@ -359,7 +441,9 @@ describe("SitesOverviewPage", () => {
     ] as const) {
       await router.navigate("/");
       await waitFor(() => {
-        expect(screen.getByRole("heading", { name: "Tel Aviv" })).toBeInTheDocument();
+        expect(
+          screen.getByRole("heading", { name: "Tel Aviv" }),
+        ).toBeInTheDocument();
       });
       fireEvent.click(within(card("Tel Aviv")).getByRole("link", { name }));
       await waitFor(() => {
@@ -384,49 +468,73 @@ describe("SitesOverviewPage", () => {
       { initialEntries: ["/"] },
     );
     render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
         <RouterProvider router={router} />
       </QueryClientProvider>,
     );
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Tel Aviv" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Tel Aviv" }),
+      ).toBeInTheDocument();
     });
 
-    fireEvent.click(within(card("Tel Aviv")).getByRole("link", { name: /4 unknown/ }));
+    fireEvent.click(
+      within(card("Tel Aviv")).getByRole("link", { name: /4 unknown/ }),
+    );
 
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/servers");
     });
-    expect(router.state.location.search).toBe("?site_id=tlv&health_overall=UNKNOWN");
+    expect(router.state.location.search).toBe(
+      "?site_id=tlv&health_overall=UNKNOWN",
+    );
   });
 
   it("still renders one card per site, linked by site_id", async () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Tel Aviv" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Tel Aviv" }),
+      ).toBeInTheDocument();
     });
 
     expect(card("Tel Aviv")).toHaveAttribute("href", "/servers?site_id=tlv");
-    expect(card("New York City")).toHaveAttribute("href", "/servers?site_id=nyc");
+    expect(card("New York City")).toHaveAttribute(
+      "href",
+      "/servers?site_id=nyc",
+    );
   });
 
   it("hides the Unassigned card when no server landed in it", async () => {
-    stubSites({ ...SITES_RESPONSE, items: [...SITE_ITEMS, site("unassigned", "Unassigned", EMPTY_SLICES)] });
+    stubSites({
+      ...SITES_RESPONSE,
+      items: [...SITE_ITEMS, site("unassigned", "Unassigned", EMPTY_SLICES)],
+    });
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Tel Aviv" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Tel Aviv" }),
+      ).toBeInTheDocument();
     });
 
-    expect(screen.queryByRole("heading", { name: "Unassigned" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Unassigned" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows installed/available counts on each site card, from its own slice", async () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Tel Aviv" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Tel Aviv" }),
+      ).toBeInTheDocument();
     });
 
     // Tel Aviv: 42 total, 7 available -> 35 installed.
@@ -444,11 +552,17 @@ describe("SitesOverviewPage", () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Tel Aviv" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Tel Aviv" }),
+      ).toBeInTheDocument();
     });
 
-    const installedLink = within(card("Tel Aviv")).getByText(/installed/).closest('[role="link"]');
-    const availableLink = within(card("Tel Aviv")).getByText(/available/).closest('[role="link"]');
+    const installedLink = within(card("Tel Aviv"))
+      .getByText(/installed/)
+      .closest('[role="link"]');
+    const availableLink = within(card("Tel Aviv"))
+      .getByText(/available/)
+      .closest('[role="link"]');
     expect(installedLink).toHaveAttribute("tabindex", "0");
     expect(availableLink).toHaveAttribute("tabindex", "0");
   });
@@ -457,12 +571,16 @@ describe("SitesOverviewPage", () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Across all sites" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Across all sites" }),
+      ).toBeInTheDocument();
     });
 
     // "Across all sites" already has its own dedicated Installed/Available
     // fleet cards elsewhere on the page; it must not duplicate them inline.
-    expect(within(card("Across all sites")).queryByText(/installed/)).not.toBeInTheDocument();
+    expect(
+      within(card("Across all sites")).queryByText(/installed/),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the Unassigned card as soon as a hostname fails to parse", async () => {
@@ -470,15 +588,23 @@ describe("SitesOverviewPage", () => {
       ...SITES_RESPONSE,
       items: [
         ...SITE_ITEMS,
-        site("unassigned", "Unassigned", { UPI: { total: 4 }, HOSTED_CLUSTER: {} }),
+        site("unassigned", "Unassigned", {
+          UPI: { total: 4 },
+          HOSTED_CLUSTER: {},
+        }),
       ],
     });
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Unassigned" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Unassigned" }),
+      ).toBeInTheDocument();
     });
 
-    expect(card("Unassigned")).toHaveAttribute("href", "/servers?site_id=unassigned");
+    expect(card("Unassigned")).toHaveAttribute(
+      "href",
+      "/servers?site_id=unassigned",
+    );
   });
 });

@@ -687,7 +687,7 @@ aci:
   # them here and sync, and a running job picks them up within a couple of minutes, no restart (the
   # iDRAC login only matters while the job is still reading iDRACs, its first phase).
   # Required unless existingSecret. Rendered into its own Secret
-  # <release>-aci-credentials, mounted only by this CronJob (never the API pod).
+  # <release>-aci-credentials, mounted by this CronJob (and the API pod only with `liveRecheck.enabled`).
   # Either `user1:pass1,user2:pass2` or a JSON list `[{"u":"user1","p":"pass1"}]`;
   # more accounts, more lookups per hour.
   bcsAccounts: ""
@@ -740,3 +740,9 @@ aci:
       memory: 256Mi
     limits:
       memory: 1Gi
+  # Lets the API pod re-read one Dell server's ACI data live (refresh, /servers/available).
+  # Off by default: it mounts the BCS accounts and the iDRAC login (and this block's
+  # settings) into the Route-exposed API pod. Needs aci.enabled.
+  liveRecheck:
+    enabled: false
+    timeoutSeconds: 20

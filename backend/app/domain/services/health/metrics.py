@@ -350,6 +350,51 @@ def build_default_registry() -> MetricRegistry:
     )
     registry.register(
         MetricDef(
+            name="network.aci_has_data",
+            type=MetricType.BOOL,
+            category="network",
+            description="Whether the weekly ACI job has scanned this server (Server.aci exists)",
+            resolver=lambda f: _get(f, "network.aci_has_data", False),
+        )
+    )
+    registry.register(
+        MetricDef(
+            name="network.aci_idrac_down_ports",
+            type=MetricType.STRING,
+            category="network",
+            description="The iDRAC port FQDDs the ACI scan found with link down",
+            resolver=lambda f: _get(f, "network.aci_idrac_down_ports", ""),
+        )
+    )
+    registry.register(
+        MetricDef(
+            name="network.aci_idrac_down_count",
+            type=MetricType.INT,
+            category="network",
+            description="Number of iDRAC ports the ACI scan found with link down",
+            resolver=lambda f: _get(f, "network.aci_idrac_down_count", 0),
+        )
+    )
+    registry.register(
+        MetricDef(
+            name="network.aci_nics_up_count",
+            type=MetricType.INT,
+            category="network",
+            description="Server NICs (not the iDRAC port) whose link is up in the ACI scan",
+            resolver=lambda f: _get(f, "network.aci_nics_up_count", 0),
+        )
+    )
+    registry.register(
+        MetricDef(
+            name="network.aci_nics_total",
+            type=MetricType.INT,
+            category="network",
+            description="Server NICs (not the iDRAC port) the ACI scan listed",
+            resolver=lambda f: _get(f, "network.aci_nics_total", 0),
+        )
+    )
+    registry.register(
+        MetricDef(
             name="network.aci_access_port_count",
             type=MetricType.INT,
             category="network",
