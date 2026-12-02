@@ -126,7 +126,7 @@ Use it to learn the valid `site_id` codes.
 naturally by `conf_id`; unpaginated. `unreadable` names stored documents that do not match the schema (skipped).
 `GET /api/v1/confs/{conf_id}` - one `Conf`; `404` when no conf has that id. Read-only, any role (ADR-0061).
 A `Conf`: `conf_id` (`CONF200`, a revision `CONF200.2`, or a scan id `CONF-21` for an unmapped conf),
-`part_number` (`null` when unmapped), `model`, `cpu {model, vendor, sockets,
+`part_number` (`null` when unmapped), `model`, `rack_units` (height in U; optional, `null` when the writer stores none), `cpu {model, vendor, sockets,
 cores_per_cpu, total_cores_ht, clock_mhz, max_clock_mhz, cache_kb {l1, l2, l3}}`, `ram {total_gib, dimms,
 per_dimm_gb, type: [string]}` (`total_gib` 0 = the memory scan failed; `type` `[]` when the DIMM read failed),
 `disks [{count, type, capacity_tb}]` (no drive model; `type` such as `NVME`, `SSD`, or `"unknown"`),

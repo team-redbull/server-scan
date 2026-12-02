@@ -138,6 +138,7 @@ is reachable.
   zeros), `"unknown"`-type drives, and adapters as `{count, ports, speed}`
   (speed in Gb/s, as the writer's sample is read). The list is
   the same for every `--seed` and `--count`, and carries no server count.
+  Most store `rack_units` by model (R650 1, R750 2, C240 2, DL380 2, ...); a blade and `CONF-34` store none, so the UI's gap shows.
   The seeder replaces each by `conf_id`, so a re-seed never duplicates one.
   A conf is not linked to any seeded server.
 

@@ -68,6 +68,7 @@ class Conf(BaseModel):
     conf_id: str
     part_number: str | None = None
     model: str
+    rack_units: int | None = None
     cpu: ConfCpu
     ram: ConfRam
     disks: list[ConfDisk] = Field(default_factory=list)

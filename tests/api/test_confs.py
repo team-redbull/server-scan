@@ -238,3 +238,18 @@ def test_sort_key_orders_digit_runs_numerically() -> None:
     """The order the UI shows by default."""
     ids = ["CONF200.10", "CONF200.2", "conf3", "CONF-21"]
     assert sorted(ids, key=conf_sort_key) == ["conf3", "CONF200.2", "CONF200.10", "CONF-21"]
+
+
+async def test_rack_units_is_optional_and_round_trips(
+    confs_context: tuple[AsyncClient, MongoClientHolder],
+) -> None:
+    """A conf with `rack_units` returns it; one without returns null, not unreadable."""
+    client, mongo = confs_context
+    await mongo.db[CONFS_COLLECTION].insert_many([_conf("CONF300", rack_units=2), _conf("CONF301")])
+
+    body = (await client.get("/api/v1/confs")).json()
+    units = {item["conf_id"]: item["rack_units"] for item in body["items"]}
+
+    assert units == {"CONF300": 2, "CONF301": None}
+    assert body["unreadable"] == []
+    assert (await client.get("/api/v1/confs/CONF300")).json()["rack_units"] == 2

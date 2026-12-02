@@ -34,6 +34,11 @@ Scan designed:
 photographs show the cache keys as `11`/`12`/`13`, which in that font may be `l1`/`l2`/`l3`, so both
 spellings are read (Pydantic `AliasChoices`) and the API always returns `l1`/`l2`/`l3`.
 
+**Added 2026-12-02:** `rack_units`, the conf's height in rack units, an **optional** integer: a document without it
+(or with `null`) loads and returns `rack_units: null`, never lands in `unreadable`. The UI shows it as `2U` in a Size column
+and under Identity, searches by it (`2u`), and shows a muted gap when it is absent or not above 0. The writer must store
+the field for it to appear; the fake confs store it by model (a blade and `CONF-34` store none, to show the gap).
+
 **Revised again 2026-11-12** (a third photographed schema, the sample `CONF208`, a PowerEdge XE9680): disks lost
 `model` and `protocol`, adapters lost `model` and gained `ports` and `speed`, GPUs are grouped by model, and the
 document has no `conf_name` and no `{"detected": [...]}` wrapper (one document per conf, as assumed). A stored

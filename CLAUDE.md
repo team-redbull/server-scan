@@ -491,11 +491,9 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-12-02 — eight ACI job knobs are Helm values and live-editable (ADR-0073 update 2026-12-02).**
-Moved to `docs/notes/session-log.md`: down NICs keep their data, the two Dell critical rules, the live ACI recheck (PR #52).
+**2026-12-02 — `Conf.rack_units`, an optional height in U (ADR-0061 added 2026-12-02).**
+Moved to `docs/notes/session-log.md`: the eight live-editable ACI job knobs (PR #53).
 
-**Branch `feat/aci-cached-server-concurrency`** (stacked on PR #52). `aci.cachedServerConcurrency`, `interfaceConcurrency`,
-`rateLimitWaitsSeconds`, `portErrorGraceSeconds`, `writeAttempts`, `credentialReloadSeconds`, `maxBadLogins` and
-`bcsTimeoutSeconds` render ConfigMap `<release>-aci-tuning` (mounted at `/etc/aci-tuning`, no subPath); `AciTuning`
-re-reads each file on every use, so `oc edit configmap` changes a running job. Argo or `helm upgrade` resets it. A new
-knob goes in `app.infrastructure.aci.tuning`, `serverScan.aciTuning` (`_helpers.tpl`), `values.yaml`, `.env.example`, ADR-0073.
+**Branch `feat/conf-rack-units`** (stacked on PR #53). `Conf.rack_units: int | None = None`: absent or `null` loads fine and is
+never `unreadable`; the writer must store it. `/confs` has a Size column (`2U`), a Height line under Identity and searches by
+it; the fake confs store it by model. No server link: a conf is still not tied to a server.
