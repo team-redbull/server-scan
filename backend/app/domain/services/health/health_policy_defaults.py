@@ -512,6 +512,62 @@ def default_system_policies() -> list[HealthPolicy]:
         updated_at=now,
     )
 
+    idrac_link_down = HealthPolicy(
+        id=new_id("health_policy"),
+        name="iDRAC port link down",
+        description=(
+            "Fires on a Dell server whose iDRAC port the ACI scan found with link down: its BMC "
+            "is unreachable. Skipped for a server the ACI job never scanned (docs/adr/0073)."
+        ),
+        policy_key="network.idrac_link_down",
+        category="network",
+        severity=HealthSeverity.CRITICAL,
+        condition=Condition(
+            all_of=[
+                Condition(metric="network.aci_has_data", operator="EQ", value=True),
+                Condition(metric="network.aci_idrac_down_count", operator="GT", value=0),
+            ]
+        ),
+        evidence=[EvidenceField(key="ports", metric="network.aci_idrac_down_ports")],
+        message_template="the iDRAC port is down, the server's BMC will not be reachable: {ports}",
+        scope=PolicyScope(vendor=Vendor.DELL.value),
+        source="SYSTEM_DEFAULT",
+        priority=100,
+        system=True,
+        created_at=now,
+        updated_at=now,
+    )
+
+    aci_fewer_than_two_nics_up = HealthPolicy(
+        id=new_id("health_policy"),
+        name="Fewer than two server NICs up in the fabric",
+        description=(
+            "Fires on a Dell server whose ACI scan finds fewer than two non-iDRAC NICs with link "
+            "up; an unresolved fabric lookup still counts as up. Skipped for a server the ACI "
+            "job never scanned (docs/adr/0073)."
+        ),
+        policy_key="network.aci_fewer_than_two_nics_up",
+        category="network",
+        severity=HealthSeverity.CRITICAL,
+        condition=Condition(
+            all_of=[
+                Condition(metric="network.aci_has_data", operator="EQ", value=True),
+                Condition(metric="network.aci_nics_up_count", operator="LT", value=2),
+            ]
+        ),
+        evidence=[
+            EvidenceField(key="up", metric="network.aci_nics_up_count"),
+            EvidenceField(key="total", metric="network.aci_nics_total"),
+        ],
+        message_template="only {up} of {total} server NICs are up in the fabric view",
+        scope=PolicyScope(vendor=Vendor.DELL.value),
+        source="SYSTEM_DEFAULT",
+        priority=100,
+        system=True,
+        created_at=now,
+        updated_at=now,
+    )
+
     failed_gpu = HealthPolicy(
         id=new_id("health_policy"),
         name="GPU failed",
@@ -728,6 +784,8 @@ def default_system_policies() -> list[HealthPolicy]:
         all_links_down,
         single_link_up,
         not_trunk,
+        idrac_link_down,
+        aci_fewer_than_two_nics_up,
         failed_gpu,
         gpu_ecc,
         bmc_unreachable,

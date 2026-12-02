@@ -29,6 +29,12 @@ spec:
       {{- end }}
       {{- $auth := .Values.auth | default dict }}
       {{- $recheck := .Values.recheck | default dict }}
+      {{- /* Live ACI re-read (off by default): mounts the BCS accounts and iDRAC login, so it needs aci.enabled too. Every key via hasKey/default: the platform values.yaml may lack them. */}}
+      {{- $aci := .Values.aci | default dict }}
+      {{- $aciLive := $aci.liveRecheck | default dict }}
+      {{- $aciLiveOn := and $aci.enabled (ternary $aciLive.enabled false (hasKey $aciLive "enabled")) }}
+      {{- $aciBcsCA := and $aciLiveOn (not (empty $aci.bcsCaPem)) }}
+      {{- $aciIdracCA := and $aciLiveOn (not (empty $aci.idracCaPem)) }}
       containers:
         - name: api
           image: {{ include "serverScan.apiImage" . | quote }}
@@ -83,6 +89,45 @@ spec:
             - name: INVENTORY_INTERSIGHT_READ_TIMEOUT_SECONDS
               value: {{ ternary $recheck.intersightReadTimeoutSeconds 60 $readSet | quote }}
             {{- end }}
+            {{- if $aciLiveOn }}
+            {{- $_ := required "aci.bcsUrl is required when aci.liveRecheck.enabled (an https:// URL of the BCS API)." $aci.bcsUrl }}
+            {{- $fabrics := $aci.siteFabricMap | default dict }}
+            {{- $pairs := list }}
+            {{- range $site := keys $fabrics | sortAlpha }}
+            {{- $pairs = append $pairs (printf "%s=%v" $site (get $fabrics $site)) }}
+            {{- end }}
+            # Live ACI re-read on refresh and /servers/available (ADR-0073): the aci-map CronJob's settings and credential files.
+            - name: INVENTORY_ACI_LIVE_RECHECK_ENABLED
+              value: "true"
+            - name: INVENTORY_ACI_LIVE_TIMEOUT_SECONDS
+              value: {{ ternary $aciLive.timeoutSeconds 20 (hasKey $aciLive "timeoutSeconds") | quote }}
+            - name: INVENTORY_ACI_CREDENTIALS_DIR
+              value: /etc/aci-credentials
+            - name: INVENTORY_ACI_BCS_URL
+              value: {{ $aci.bcsUrl | quote }}
+            - name: INVENTORY_ACI_BCS_VERIFY_TLS
+              value: {{ ternary $aci.bcsVerifyTls false (hasKey $aci "bcsVerifyTls") | quote }}
+            {{- if $aciBcsCA }}
+            - name: INVENTORY_ACI_BCS_CA_BUNDLE
+              value: /etc/aci-bcs-ca/ca.pem
+            {{- end }}
+            - name: INVENTORY_ACI_SITE_FABRIC_MAP
+              value: {{ join "," $pairs | quote }}
+            - name: INVENTORY_ACI_EXCLUDE_SERVERS
+              value: {{ join "," ($aci.excludeServers | default list) | quote }}
+            - name: INVENTORY_ACI_MAC_FIXUPS
+              value: {{ toJson ($aci.macFixups | default dict) | quote }}
+            - name: INVENTORY_ACI_LOOKUP_INTERVAL_SECONDS
+              value: {{ ternary $aci.lookupIntervalSeconds 36 (hasKey $aci "lookupIntervalSeconds") | quote }}
+            - name: INVENTORY_ACI_IDRAC_PORT
+              value: {{ ternary $aci.idracPort 443 (hasKey $aci "idracPort") | quote }}
+            - name: INVENTORY_ACI_IDRAC_VERIFY_TLS
+              value: {{ ternary $aci.idracVerifyTls false (hasKey $aci "idracVerifyTls") | quote }}
+            {{- if $aciIdracCA }}
+            - name: INVENTORY_REDFISH_CA_BUNDLE
+              value: /etc/aci-idrac-ca/ca.pem
+            {{- end }}
+            {{- end }}
           envFrom:
             - configMapRef:
                 name: {{ .Release.Name }}-api-config
@@ -105,6 +150,22 @@ spec:
             {{- if $jobTriggerOn }}
             - name: jobs-catalog
               mountPath: /etc/server-scan/jobs
+              readOnly: true
+            {{- end }}
+            {{- if $aciLiveOn }}
+            # No subPath: a subPath mount is never updated.
+            - name: aci-credentials
+              mountPath: /etc/aci-credentials
+              readOnly: true
+            {{- end }}
+            {{- if $aciBcsCA }}
+            - name: aci-bcs-ca
+              mountPath: /etc/aci-bcs-ca
+              readOnly: true
+            {{- end }}
+            {{- if $aciIdracCA }}
+            - name: aci-idrac-ca
+              mountPath: /etc/aci-idrac-ca
               readOnly: true
             {{- end }}
           livenessProbe:
@@ -138,4 +199,36 @@ spec:
         - name: jobs-catalog
           configMap:
             name: {{ .Release.Name }}-jobs-catalog
+        {{- end }}
+        {{- if $aciLiveOn }}
+        - name: aci-credentials
+          projected:
+            sources:
+              {{- with $aci.existingSecret }}
+              - secret:
+                  name: {{ . }}
+                  optional: true
+                  items:
+                    - key: INVENTORY_ACI_BCS_ACCOUNTS
+                      path: INVENTORY_ACI_BCS_ACCOUNTS
+              {{- end }}
+              - secret:
+                  name: {{ .Release.Name }}-aci-credentials
+                  {{- if $aci.existingSecret }}
+                  items:
+                    - key: INVENTORY_ACI_IDRAC_USERNAME
+                      path: INVENTORY_ACI_IDRAC_USERNAME
+                    - key: INVENTORY_ACI_IDRAC_PASSWORD
+                      path: INVENTORY_ACI_IDRAC_PASSWORD
+                  {{- end }}
+        {{- end }}
+        {{- if $aciBcsCA }}
+        - name: aci-bcs-ca
+          configMap:
+            name: {{ .Release.Name }}-aci-bcs-ca
+        {{- end }}
+        {{- if $aciIdracCA }}
+        - name: aci-idrac-ca
+          configMap:
+            name: {{ .Release.Name }}-aci-idrac-ca
         {{- end }}

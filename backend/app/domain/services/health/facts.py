@@ -19,6 +19,7 @@ import re
 from typing import Any
 
 from app.domain.enums import HealthSeverity, InstallationType
+from app.domain.models.aci import AciNicStatus
 from app.domain.models.server import Server
 
 # Failed, in either vocabulary: Redfish `HealthSeverity` or Cisco oper-state.
@@ -163,7 +164,22 @@ def extract_facts(server: Server) -> dict[str, Any]:
         else []
     )
 
+    aci_nics = server.aci.nics if server.aci else []
+    idrac_down = sorted(
+        n.nic_fqdd
+        for n in aci_nics
+        if n.nic_fqdd.upper().startswith("IDRAC.EMBEDDED") and n.status is AciNicStatus.LINK_DOWN
+    )
+    server_nics = [n for n in aci_nics if not n.nic_fqdd.upper().startswith("IDRAC")]
+
     return {
+        "network.aci_has_data": server.aci is not None,
+        "network.aci_idrac_down_ports": ", ".join(idrac_down),
+        "network.aci_idrac_down_count": len(idrac_down),
+        "network.aci_nics_total": len(server_nics),
+        "network.aci_nics_up_count": sum(
+            1 for n in server_nics if n.status is not AciNicStatus.LINK_DOWN
+        ),
         "network.aci_access_port_count": len(access_ports),
         "network.aci_access_ports": ", ".join(sorted(access_ports)),
         "cpu.socket_count": server.hardware.cpu.sockets,

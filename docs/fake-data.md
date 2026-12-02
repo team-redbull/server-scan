@@ -170,7 +170,7 @@ never scanned (null) and 2% scanned with no NIC up
 (`Leaf-<node>-F1-P<pod>-R<rack>-U<unit>`, pod 2 for ~20%) on fabric `Fabric-<SITE>`. Per NIC:
 ~92% `ok`, 4% `link_down`, 2% `unresolved`, 2% `interface_error`; ~10% breakout ports (`1/5/4`), ~5% an
 `..._Access` AEP (mode `access`), and the fabric's verbatim sentences (`no static ports for this interface`,
-`no lldp is detected on the other side`). `observed_at` is the server's `updated_at`. No `ACI_CHANGED` event is seeded. About 6% of scanned servers are
+`no lldp is detected on the other side`). `observed_at` is the server's `updated_at`. No `ACI_CHANGED` event is seeded. Each scanned server also lists an iDRAC port (`iDRAC.Embedded.1` or `.1-1`, 4% down), so some seeded Dell servers read CRITICAL (`network.idrac_link_down`, `network.aci_fewer_than_two_nics_up`). About 6% of scanned servers are
 read by their NICs' own MACs, where an `ok` NIC may instead be `vpc_dual_homed` or `mac_not_learned`. The seed
 pass then re-judges health and search tokens, so a hosted-cluster server with an access port is CRITICAL.
 

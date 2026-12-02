@@ -115,7 +115,7 @@ read-only, and that is a safety property rather than a missing feature.
   (both `get_one()`, a single-object read, never a bulk one). The operator's
   warranty collection, read-only, from the API pod ("Fetch now"), the
   collectors (a server they create) and the monthly sync (ADR-0070).
-  BCS and each Dell iDRAC from the weekly ACI job's pod only (ADR-0073).
+  BCS and each Dell iDRAC from the weekly ACI job's pod, and from the API pod only with the opt-in live recheck (ADR-0073).
 - **A collector never talks to the API, and the API reaches a vendor only
   through `ServerInventoryProvider.get_one()` on those two endpoints.**
   MongoDB is otherwise the only thing connecting them. This is the single
@@ -414,7 +414,7 @@ OpenShift namespace       (charts: deploy/helm/server-scan + the hub release of
 ├── ConfigMap <release>-renamer-ca          (from renamer.caPem, when no renamer.caConfigMap is named)
 ├── CronJob  aci-map                        (weekly, opt-in via aci.enabled; Dell NIC -> ACI leaf port,
 │      writes Server.aci and what derives from it, ADR-0073)
-├── Secret   <release>-aci-credentials      (BCS accounts and the aci iDRAC login; mounted by aci-map only)
+├── Secret   <release>-aci-credentials      (BCS accounts and the aci iDRAC login; mounted by aci-map, and by the API with `aci.liveRecheck`)
 ├── ConfigMap <release>-aci-bcs-ca / -aci-idrac-ca  (from aci.bcsCaPem / aci.idracCaPem, when set)
 ├── Secret   <collectors-release>-collector-credentials  (rendered from values, or bring your own)
 ├── MongoDB  ─┐  platform-provided, not deployed by this chart
@@ -643,7 +643,7 @@ of it.
 | 0070 | A physical server's warranty end date is copied from the operator's read-only `warranty-excel-new` collection (`MongoDB-Nitur`, `INVENTORY_WARRANTY_*`, Helm `warranty.*`), matched by serial, latest date winning, an empty date "not read": looked up when a collector creates a server, on "Fetch now" and by a monthly `warranty-sync` CronJob; stored as `Server.warranty`, never a health reason; the UI derives Expired / Expiring soon (90 days) / Active / Date not read / No record and filters on it |
 | 0071 | A 5-minute `rename-fleet` CronJob (`tools.rename_fleet`, Helm `renamer.*`, `INVENTORY_RENAMER_*`) sends free, reachable, unreserved, out-of-maintenance Dell (OpenManage, by iDRAC IP) and Cisco (UCS Central, by profile name) servers whose name is not `ocp-c<conf_id><marker>-mtl-<site>-<serial>` and does not contain `renamer.job.skipNameContains` (default `-mce-,-seed-`) to the renamer service's batch routes; report-only (`dry_run`) by default; one `RENAME_REQUESTED` event per answered server, which is also the 24 h cooldown |
 | 0072 | `INVENTORY_BLOCKED_USERS` (Helm `auth.blockedUsers`, live-mounted) refuses listed users whatever list or group admits them: checked after the LDAP bind (403, `LOGIN_DENIED` role `BLOCKED`) and on every request (`get_current_actor`, `/auth/me`), so a blocked user's session and personal token stop at once |
-| 0073 | A weekly `aci-map` CronJob (`tools.collect_aci`, `server-scan` chart `aci`, off by default, `INVENTORY_ACI_*`) maps every Dell NIC to its Cisco ACI leaf port: iDRAC `DellSwitchConnections` with its own `aci.idracUsername` login, then BCS `/leaf_port_by_mac` (rate-limited, per-account pacing and rotation, waiting when every account is limited) and `/interface_info`; fabric only from `INVENTORY_ACI_SITE_FABRIC_MAP` (no probing); writes `Server.aci`, server by server (revision CAS, skip unchanged, `ACI_CHANGED` audited), then rebuilds search tokens and health; `/mac_location` for iDRACs with no switch view; hosted-cluster access ports CRITICAL (`network.not_trunk`); `/servers` search by leaf or MAC, credentials mounted as files and re-read while running, carried forward by ingest and never re-read by refresh or `/servers/available`; Dell Connectivity tab shows it by leaf |
+| 0073 | A weekly `aci-map` CronJob (`tools.collect_aci`, `server-scan` chart `aci`, off by default, `INVENTORY_ACI_*`) maps every Dell NIC to its Cisco ACI leaf port: iDRAC `DellSwitchConnections` with its own `aci.idracUsername` login, then BCS `/leaf_port_by_mac` (rate-limited, per-account pacing and rotation, waiting when every account is limited) and `/interface_info`; fabric only from `INVENTORY_ACI_SITE_FABRIC_MAP` (no probing); writes `Server.aci`, server by server (revision CAS, skip unchanged, `ACI_CHANGED` audited), then rebuilds search tokens and health; `/mac_location` for iDRACs with no switch view; hosted-cluster access ports CRITICAL (`network.not_trunk`); `/servers` search by leaf or MAC, credentials mounted as files and re-read while running, carried forward by ingest and re-read live by "Fetch now" and `/servers/available` only with `aci.liveRecheck`; down NICs keep their data; down iDRAC port and fewer than two NICs up are CRITICAL; Dell Connectivity tab shows it by leaf |
 
 ---
 

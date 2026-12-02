@@ -177,6 +177,7 @@ def _service(
     provider_factory: Callable[[ManagerType], ServerInventoryProvider] = _no_provider,
     max_attempts: int = 5,
     ingest: IngestService | None = None,
+    aci_live: object | None = None,
 ) -> AvailableServersService:
     repo = MongoServerRepository(mongo, cursor_secret=_CURSOR_SECRET)
     return AvailableServersService(
@@ -188,6 +189,7 @@ def _service(
             server_repo=repo, audit=AuditService(repo=MongoAuditEventRepository(mongo))
         ),
         max_attempts=max_attempts,
+        aci_live=aci_live,  # ty: ignore[invalid-argument-type]
     )
 
 
@@ -380,6 +382,53 @@ class TestLiveRecheckReplacement:
 
         assert result.server.name == "ocp-replace-02"
         assert result.live_recheck_performed is True
+
+
+class _AciLive:
+    """Stands in for the live ACI refresh and counts its calls."""
+
+    def __init__(self) -> None:
+        self.refreshed: list[str] = []
+
+    async def refresh(self, server: Server) -> Server | None:
+        self.refreshed.append(server.name)
+        return None
+
+
+class TestLiveAciRefresh:
+    async def test_the_live_check_also_rereads_the_servers_aci_data(
+        self, mongo_holder: MongoClientHolder
+    ) -> None:
+        only = _server(0, name="ocp-aci-01", health=HealthSeverity.HEALTHY, external_id="ext-aci")
+        await _seed(mongo_holder, only)
+        provider = FakeProvider(
+            seed=1,
+            count=1,
+            provider_type=ManagerType.REDFISH_STANDALONE.value,
+            get_one_overrides={
+                "ext-aci": ProviderServer(
+                    external_id="ext-aci",
+                    vendor=Vendor.STANDALONE.value,
+                    name=only.name,
+                    serial=only.identity.serial,
+                    reachable=True,
+                )
+            },
+        )
+        live = _AciLive()
+        service = _service(mongo_holder, provider_factory=lambda _mt: provider, aci_live=live)
+
+        result = await service.reserve_by_pattern(
+            "ocp-aci",
+            claim=_claim(),
+            actor=ACTOR,
+            request_id=None,
+            extra_filters={},
+            tiers=SELECTABLE_TIERS,
+        )
+
+        assert result.live_recheck_performed is True
+        assert live.refreshed == ["ocp-aci-01"]
 
 
 class _ExplodingProvider(FakeProvider):

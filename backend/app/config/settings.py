@@ -184,6 +184,8 @@ class Settings(BaseSettings):
     aci_idrac_port: int = 443
     aci_idrac_verify_tls: bool = False
     aci_idrac_concurrency: int = Field(default=16, ge=1)
+    aci_live_recheck_enabled: bool = False
+    aci_live_timeout_seconds: float = Field(default=20.0, gt=0)
     # Least seconds between one BCS account's lookups; the limit is 50 an hour per BCS pod.
     aci_lookup_interval_seconds: float = Field(default=36.0, ge=1)
     aci_mac_cache_days: float = Field(default=90.0, gt=0)

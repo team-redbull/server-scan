@@ -244,3 +244,29 @@ async def test_only_an_admin_may_refresh(role: Role) -> None:
     ):
         await client.post("/api/v1/auth/login", json={"username": "u", "password": "x"})
         assert (await client.post("/api/v1/servers/any/refresh")).status_code == 403
+
+
+class _AciLive:
+    """Stands in for the process-wide live ACI refresh."""
+
+    def __init__(self) -> None:
+        self.refreshed: list[str] = []
+
+    async def refresh(self, server: Server) -> Server | None:
+        self.refreshed.append(server.id)
+        return None
+
+
+async def test_a_refresh_also_rereads_the_servers_aci_data_when_that_is_on(
+    app_context: tuple[AsyncClient, MongoClientHolder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, mongo = app_context
+    stored = await _seed(mongo)
+    _use(monkeypatch, _Provider(dataclasses.replace(_RECORD, model="PowerEdge R760")))
+    live = _AciLive()
+    monkeypatch.setattr(servers_module, "_aci_live", lambda _request: live)
+
+    resp = await client.post(f"/api/v1/servers/{stored.id}/refresh")
+
+    assert resp.status_code == 200
+    assert live.refreshed == [stored.id]

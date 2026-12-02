@@ -736,6 +736,8 @@ documents. `--epoch auto` is `floor(unix_time / 21600) % 8`.
   | `memory.degraded_dimm` | a DIMM reports WARNING or CRITICAL | WARNING |
   | `network.all_links_down` | readable links ≥ 1, none up | CRITICAL |
   | `network.not_trunk` | **Dell only**: a `HOSTED_CLUSTER` server with a `NIC.*` port whose ACI mode is known `access` (ADR-0073) | CRITICAL |
+  | `network.idrac_link_down` | **Dell only**: an `iDRAC.Embedded*` port is `link_down` in the ACI data (ADR-0073) | CRITICAL |
+  | `network.aci_fewer_than_two_nics_up` | **Dell only**: fewer than two non-iDRAC NICs are not `link_down` in the ACI data (ADR-0073) | CRITICAL |
   | `network.single_link_up` | **the six physical manager types (not `KUBEVIRT`: a one-NIC VM is normal, ADR-0058)**: exactly one link up, however many were readable | CRITICAL |
   | `gpu.failed` | a GPU reports CRITICAL or DOWN | CRITICAL |
   | `gpu.uncorrectable_errors` | any uncorrectable ECC error | WARNING |
@@ -2062,16 +2064,17 @@ rotates to the next one, and when all are limited the job waits and retries the 
 bindings and neighbours from `/interface_info` (never cached). The one cache is
 `aci_mac_cache` (`app.infrastructure.mongodb.aci_cache_repository`), successes only. Each lookup opens a new
 connection with no cookies, because the limit is counted per BCS pod; a temporary failure is retried once. A MAC
-older than `INVENTORY_ACI_MAC_CACHE_DAYS` (spread, `mac_is_due`), or whose port errors, is looked up again (link-down NICs excepted); (ADR-0073 on
-invalidation).
+older than `INVENTORY_ACI_MAC_CACHE_DAYS` (spread, `mac_is_due`), or whose port errors, is looked up again (ADR-0073 on invalidation). A link-down NIC is looked up too and keeps its details.
 Each server's new `aci` is built by `build_nic`, which keeps last-known data for a skipped lookup or a failed port
 read, then written by `set_aci` with a revision CAS only when its content (all but `observed_at`) changed, with one
 `ACI_CHANGED` event; the job then rebuilds that server's search tokens and health. A server whose iDRAC
 read failed keeps its stored `aci`. An iDRAC with no switch-connection view (404, and no switch port on the newer path) is read by its NICs' own MACs
 through `/mac_location` (uncached, same limit; `vpc_dual_homed` / `mac_not_learned`), and a hosted-cluster Dell
-server with a known access-mode NIC port is CRITICAL (`network.not_trunk`). Ingest, "Fetch now" and
-`/servers/available` carry the field forward and never re-read it: the BCS rate limit is the weekly job's. The
-Connectivity tab of a Dell server renders it grouped by leaf (`AciConnectivity.tsx`). Edge cases and their source
+server with a known access-mode NIC port is CRITICAL (`network.not_trunk`); a down iDRAC port, or fewer than two
+NICs up in the fabric view, is CRITICAL too. Ingest carries the field forward; "Fetch now" and the live recheck of
+`/servers/available` re-read it through `AciLiveRefresh` when `aci.liveRecheck.enabled`: the iDRAC, cached MAC
+answers and `interface_info`, never a limited BCS call. The Connectivity tab renders one card per NIC, host NICs first and
+the iDRAC port last (`AciConnectivity.tsx`). Edge cases and their source
 are in the ADR.
 
 ## Confs: server configurations (ADR-0061)

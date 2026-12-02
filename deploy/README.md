@@ -657,8 +657,8 @@ API and writes an `aci` section onto the server. Every write of a server's `aci`
 
 - **Secrets, all creatable from values.** `bcsAccounts` (`user1:pass1,user2:pass2` or a JSON list
   `[{"u":"user1","p":"pass1"}]`) renders into its **own** Secret `<release>-aci-credentials` as
-  `INVENTORY_ACI_BCS_ACCOUNTS`, mounted only by this CronJob: the shared collector-credentials Secret is also
-  mounted by the Route-exposed API pod (ADR-0060), so BCS passwords never go there. `aci.existingSecret` names a Secret
+  `INVENTORY_ACI_BCS_ACCOUNTS`, mounted by this CronJob, and by the API pod only with `liveRecheck.enabled`: the shared collector-credentials
+  Secret is also mounted by the Route-exposed API pod (ADR-0060), so BCS passwords never go there. `aci.existingSecret` names a Secret
   of yours with that key instead; only that key is read from it. A password containing `,` or `:` needs the JSON list.
 - **iDRAC login.** `aci.idracUsername` and `aci.idracPassword` are required and are the only login the job uses
   (`INVENTORY_ACI_IDRAC_*`, in `<release>-aci-credentials`); the collectors release's OpenManage one is never read.
@@ -685,6 +685,14 @@ API and writes an `aci` section onto the server. Every write of a server's `aci`
   **Upgrade the collectors release first, then `server-scan`:** an older collector fails to ingest every Dell server
   once the new policy exists. To roll back, disable it: `db.health_policies.updateOne({policy_key:
   "network.not_trunk"}, {$set: {enabled: false}})`.
+- **Live recheck (`aci.liveRecheck.enabled`, default false).** "Fetch now" and the live recheck of
+  `POST /servers/available` then re-read a Dell server's ACI data (iDRAC, cached MAC answers, `interface_info`; never a
+  rate-limited lookup), at most `aci.liveRecheck.timeoutSeconds` (20) and never failing the request. It mounts
+  `<release>-aci-credentials` (BCS accounts, iDRAC login) into the API pod, which is Route-exposed: turn it on only
+  after weighing that. It also needs `aci.enabled` and `aci.bcsUrl`.
+- **Down NICs and two new critical rules.** A link-down NIC keeps its switch details; a Dell server whose iDRAC port is down, or
+  with fewer than two NICs up in the fabric view, is CRITICAL (`network.idrac_link_down`,
+  `network.aci_fewer_than_two_nics_up`). No upgrade order is needed from 7.5.0.
 - **Upgrading from 7.4.0.** Port details are no longer cached. Once the new version runs and no old `aci-map` Job is
   active, drop the old collection: `db.getSiblingDB("server-scan").aci_interface_cache.drop()` (your database name).
   Keep `aci_mac_cache`.
@@ -697,7 +705,7 @@ API and writes an `aci` section onto the server. Every write of a server's `aci`
   moved, use the Jobs page: "Run job" on `aci-map`, then "Run without cache" (the MAC cache is cleared). From a
   shell instead: `oc debug cronjob/<release>-aci-map -- python3 -m tools.collect_aci --purge-mac-cache`.
   Without that, an entry is verified again after `macCacheDays`, or
-  at once when its port answers with an error; link-down NICs are not verified (ADR-0073). `oc debug` runs outside
+  at once when its port answers with an error; a link-down NIC's MAC is verified like any other (ADR-0073). `oc debug` runs outside
   `concurrencyPolicy`: check that no `aci-map` Job is active first.
 - **Changing credentials while it runs.** `aci.bcsAccounts`, `aci.idracUsername` and `aci.idracPassword` are mounted
   as files and re-read: edit the values, let Argo sync, and a running job picks them up within a minute or two. With

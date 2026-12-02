@@ -15,37 +15,33 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import ssl
 import sys
 from collections import Counter
-from datetime import timedelta
 
 import structlog
 
-from app.application.services.aci_mapping import AciConfig, AciMappingService, AciRunSummary
+from app.application.services.aci_mapping import AciMappingService, AciRunSummary
+from app.application.services.aci_setup import (
+    ConfigError,
+    build_bcs,
+    build_config,
+    build_reader,
+    credential_files,
+)
 from app.application.services.audit_service import AuditService
 from app.application.services.health_policy_service import HealthPolicyService
 from app.config import get_settings
-from app.config.settings import Settings
-from app.domain.services.aci import normalize_mac, parse_site_fabric_map
 from app.domain.services.health.metrics import build_default_registry
 from app.infrastructure.aci.bcs_client import (
-    BcsClient,
     BcsConfigError,
     BcsLoginError,
-    Pacing,
     parse_accounts,
 )
 from app.infrastructure.aci.credentials import (
     BCS_ACCOUNTS,
-    IDRAC_PASSWORD,
-    IDRAC_USERNAME,
     BcsAccountsReloader,
-    CredentialFiles,
-    IdracCredentialSource,
 )
-from app.infrastructure.aci.idrac_switch import IdracSwitchReader
 from app.infrastructure.logging import configure_logging
 from app.infrastructure.mongodb import MongoClientHolder
 from app.infrastructure.mongodb.aci_cache_repository import MongoAciCacheRepository
@@ -58,103 +54,6 @@ logger = structlog.get_logger(__name__)
 EXIT_OK = 0
 EXIT_SYSTEMIC = 1
 EXIT_CONFIG = 2
-
-
-class ConfigError(ValueError):
-    """The job's settings are incomplete or malformed."""
-
-
-def parse_fixups(raw: str) -> dict[str, str]:
-    """
-    `INVENTORY_ACI_MAC_FIXUPS`: a JSON object of corrupted MAC -> true MAC.
-
-    Args:
-        raw (str): The setting; empty means none.
-
-    Returns:
-        dict[str, str]: Both sides normalized.
-
-    Raises:
-        ConfigError: When it is not a JSON object of strings.
-    """
-    if not raw.strip():
-        return {}
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ConfigError(f"INVENTORY_ACI_MAC_FIXUPS is not valid JSON: {exc.msg}") from exc
-    if not isinstance(data, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) for k, v in data.items()
-    ):
-        raise ConfigError("INVENTORY_ACI_MAC_FIXUPS must be a JSON object of MAC -> MAC strings")
-    return {normalize_mac(k): normalize_mac(v) for k, v in data.items()}
-
-
-def credential_files(settings: Settings) -> CredentialFiles:
-    """
-    The credentials as they are now: the mounted files, else the environment.
-
-    Args:
-        settings (Settings): The process settings.
-
-    Returns:
-        CredentialFiles: Re-read on every `get`.
-    """
-    return CredentialFiles(
-        settings.aci_credentials_dir,
-        {
-            BCS_ACCOUNTS: settings.aci_bcs_accounts.get_secret_value(),
-            IDRAC_USERNAME: settings.aci_idrac_username,
-            IDRAC_PASSWORD: settings.aci_idrac_password.get_secret_value(),
-        },
-    )
-
-
-def build_config(settings: Settings, *, dry_run: bool) -> AciConfig:
-    """
-    Parse and check every ACI setting the run needs.
-
-    Args:
-        settings (Settings): The process settings.
-        dry_run (bool): Write nothing.
-
-    Returns:
-        AciConfig: The parsed settings.
-
-    Raises:
-        ConfigError: Naming the variable to fix.
-    """
-    files = credential_files(settings)
-    missing = [
-        name
-        for name, value in (
-            ("INVENTORY_ACI_BCS_URL", settings.aci_bcs_url),
-            (BCS_ACCOUNTS, files.get(BCS_ACCOUNTS)),
-            ("INVENTORY_ACI_SITE_FABRIC_MAP", settings.aci_site_fabric_map),
-            (IDRAC_USERNAME, files.get(IDRAC_USERNAME)),
-            (IDRAC_PASSWORD, files.get(IDRAC_PASSWORD)),
-        )
-        if not value.strip()
-    ]
-    if missing:
-        raise ConfigError(f"the ACI job needs {', '.join(missing)}")
-    if not settings.aci_bcs_url.strip().lower().startswith("https://"):
-        raise ConfigError(
-            "INVENTORY_ACI_BCS_URL must be an https:// URL (it carries BCS passwords)"
-        )
-    try:
-        site_fabric = parse_site_fabric_map(settings.aci_site_fabric_map)
-    except ValueError as exc:
-        raise ConfigError(str(exc)) from exc
-    return AciConfig(
-        site_fabric=site_fabric,
-        exclude=[e.strip().lower() for e in settings.aci_exclude_servers.split(",") if e.strip()],
-        mac_fixups=parse_fixups(settings.aci_mac_fixups),
-        idrac_concurrency=settings.aci_idrac_concurrency,
-        mac_max_age=timedelta(days=settings.aci_mac_cache_days),
-        lookup_budget_seconds=settings.aci_lookup_budget_seconds,
-        dry_run=dry_run,
-    )
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -208,7 +107,6 @@ def _log_summary(summary: AciRunSummary) -> None:
         mac_not_learned=summary.mac_not_learned,
         rate_limit_waits=summary.rate_limit_waits,
         rate_limit_wait_seconds=summary.rate_limit_wait_seconds,
-        stale_skipped=summary.stale_skipped,
         interface_fetched=summary.interface_fetched,
         written=summary.written,
         unchanged=summary.unchanged,
@@ -239,18 +137,7 @@ async def _run(args: argparse.Namespace) -> int:
         files = credential_files(settings)
         raw_accounts = files.get(BCS_ACCOUNTS)
         accounts = parse_accounts(raw_accounts)
-        bcs = BcsClient(
-            base_url=settings.aci_bcs_url,
-            accounts=accounts,
-            verify_tls=settings.aci_bcs_verify_tls,
-            timeout_seconds=settings.aci_bcs_timeout_seconds,
-            ca_bundle=settings.aci_bcs_ca_bundle,
-            pacing=Pacing(
-                start=settings.aci_lookup_interval_seconds,
-                floor=settings.aci_lookup_interval_seconds,
-                ceiling=max(Pacing().ceiling, settings.aci_lookup_interval_seconds),
-            ),
-        )
+        bcs = build_bcs(settings, accounts)
     except (ConfigError, BcsConfigError, OSError, ssl.SSLError) as exc:
         logger.error("aci.config_invalid", error=str(exc))  # noqa: TRY400 - the message is the cause
         return EXIT_CONFIG
@@ -267,15 +154,7 @@ async def _run(args: argparse.Namespace) -> int:
         mac_cache_days=settings.aci_mac_cache_days,
         log_level=settings.log_level,
     )
-    reader = IdracSwitchReader(
-        credential=IdracCredentialSource(files),
-        port=settings.aci_idrac_port,
-        verify_tls=settings.aci_idrac_verify_tls,
-        ca_bundle=settings.redfish_ca_bundle or None,
-        connect_timeout=settings.redfish_connect_timeout_seconds,
-        read_timeout=settings.redfish_read_timeout_seconds,
-        tls_min_version=settings.redfish_tls_min_version,
-    )
+    reader = build_reader(settings, files)
     mongo = MongoClientHolder(settings)
     await mongo.connect()
     try:

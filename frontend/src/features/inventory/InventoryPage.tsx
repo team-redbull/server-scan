@@ -559,6 +559,29 @@ export function InventoryPage() {
                   />
                 </FilterField>
 
+                <FilterField id="filter-type" label="Type">
+                  <MultiSelect
+                    id="filter-type"
+                    label="Type"
+                    className={FIELD_CLASS}
+                    allLabel={allLabel()}
+                    selected={serverTypes}
+                    options={SERVER_TYPES.map((t) => ({
+                      value: t.value,
+                      label: t.label,
+                      count:
+                        facets?.server_type[t.value] ??
+                        (facets ? 0 : undefined),
+                    }))}
+                    onToggle={(value) => {
+                      toggleMulti("server_type", value);
+                    }}
+                    onClear={() => {
+                      updateFilters({ server_type: null });
+                    }}
+                  />
+                </FilterField>
+
                 <FilterField id="filter-source" label="Source">
                   <MultiSelect
                     id="filter-source"

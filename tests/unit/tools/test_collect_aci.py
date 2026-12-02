@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 from pydantic import SecretStr
-from tools.collect_aci import ConfigError, build_config, parse_fixups
 
+from app.application.services.aci_setup import ConfigError, build_config, parse_fixups
 from app.config.settings import Settings
 
 pytestmark = pytest.mark.unit

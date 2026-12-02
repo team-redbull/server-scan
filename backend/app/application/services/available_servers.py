@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 import structlog
 from pydantic import TypeAdapter
 
+from app.application.services.aci_live import AciLiveRefresh
 from app.application.services.ingest import IngestService
 from app.application.services.reservation_service import ReservationClaim, ReservationService
 from app.domain.enums import HealthSeverity, ManagerType, OpenShiftState
@@ -511,6 +512,7 @@ class AvailableServersService:
         recheck_timeout: Callable[[ManagerType], float] = lambda _mt: (
             _DEFAULT_RECHECK_TIMEOUT_SECONDS
         ),
+        aci_live: AciLiveRefresh | None = None,
     ) -> None:
         """
         Build the service for one request.
@@ -529,6 +531,7 @@ class AvailableServersService:
             max_attempts (int): Candidates one `POST` locks and live-checks before giving up.
             recheck_timeout (Callable[[ManagerType], float]): The longest a manager type's live
                 recheck may run, in seconds, which sizes the probe lease.
+            aci_live (AciLiveRefresh | None): Re-reads a Dell server's ACI data after its recheck.
         """
         self._repo = repo
         self._ingest = ingest
@@ -537,6 +540,7 @@ class AvailableServersService:
         self._reservations = reservations
         self._max_attempts = max_attempts
         self._recheck_timeout = recheck_timeout
+        self._aci_live = aci_live
         self._provider_cache: dict[ManagerType, ServerInventoryProvider | None] = {}
 
     async def lookup_by_name(
@@ -1172,6 +1176,8 @@ class AvailableServersService:
             )
         except NotThisManagersServerError:
             return server, False
+        if fresh is not None and self._aci_live is not None:
+            fresh = await self._aci_live.refresh(fresh) or fresh
         return fresh, True
 
     def _provider_for(self, manager_type: ManagerType) -> ServerInventoryProvider | None:

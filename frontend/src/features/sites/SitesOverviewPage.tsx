@@ -106,7 +106,10 @@ function siteCards(items: SiteStats[]): CardSpec[] {
 
 /** Worst first, so the red end is always at the left edge of the bar. Maintenance sits before
  * Healthy: `by_health` counts servers in service only, so these segments add up to the total. */
-const HEALTH_SEGMENTS: { key: HealthSeverity | "MAINTENANCE"; color: string }[] = [
+const HEALTH_SEGMENTS: {
+  key: HealthSeverity | "MAINTENANCE";
+  color: string;
+}[] = [
   { key: "CRITICAL", color: "var(--color-status-critical)" },
   { key: "MAJOR", color: "oklch(0.64 0.19 45)" },
   { key: "WARNING", color: "oklch(0.86 0.16 95)" },
@@ -123,9 +126,12 @@ function HealthBar({ stats }: { stats: Breakdown }) {
   }
   const segments = HEALTH_SEGMENTS.map((s) => ({
     ...s,
-    count: s.key === "MAINTENANCE" ? stats.in_maintenance : stats.by_health[s.key],
+    count:
+      s.key === "MAINTENANCE" ? stats.in_maintenance : stats.by_health[s.key],
   })).filter((s) => s.count > 0);
-  const summary = segments.map((s) => `${s.count} ${s.key.toLowerCase()}`).join(", ");
+  const summary = segments
+    .map((s) => `${s.count} ${s.key.toLowerCase()}`)
+    .join(", ");
   return (
     <div
       role="img"
@@ -137,7 +143,12 @@ function HealthBar({ stats }: { stats: Breakdown }) {
         <span
           key={s.key}
           className="h-full"
-          style={{ flexGrow: s.count, flexBasis: 0, minWidth: 3, backgroundColor: s.color }}
+          style={{
+            flexGrow: s.count,
+            flexBasis: 0,
+            minWidth: 3,
+            backgroundColor: s.color,
+          }}
         />
       ))}
     </div>
@@ -179,9 +190,6 @@ function CountRow({
     </>
   );
   const row = "group/row flex items-center gap-2.5 text-xs";
-  if (count === 0) {
-    return <div className={row}>{body}</div>;
-  }
   return (
     <CountLink to={to} className={`${row} cursor-pointer underline-offset-2`}>
       {body}
@@ -395,10 +403,11 @@ function SiteCard({ card, emphasis }: { card: CardSpec; emphasis?: boolean }) {
          * which is also true of a site nothing has evaluated yet. */}
         {stats.total > stats.in_maintenance &&
           stats.by_health.HEALTHY === stats.total - stats.in_maintenance && (
-          <span className="inline-flex items-center gap-1.5 text-[var(--text-on-healthy)]">
-            <span aria-hidden="true">{SEVERITY_GLYPH.HEALTHY}</span> all healthy
-          </span>
-        )}
+            <span className="inline-flex items-center gap-1.5 text-[var(--text-on-healthy)]">
+              <span aria-hidden="true">{SEVERITY_GLYPH.HEALTHY}</span> all
+              healthy
+            </span>
+          )}
         {stats.total === 0 && (
           <span className="text-[var(--text-muted)]">empty</span>
         )}

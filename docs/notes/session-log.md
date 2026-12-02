@@ -8,6 +8,11 @@ is the narrative a session reads to pick up where the last one stopped.
 
 ---
 
+**2026-12-01 — fixes from the first live ACI run (PR #51, 7.5.0).** Plain ports sent whole, a new connection per lookup
+with a 36 s gap, one retry, the interface cache removed; `/mac_location` fallback for iDRACs with no switch view
+(`vpc_dual_homed`, `mac_not_learned`); `network.not_trunk` for Dell hosted-cluster servers; `/servers` search by leaf and
+MAC; unknown policy metrics skipped. Upgrade the collectors release first, drop `aci_interface_cache` once.
+
 **2026-12-01 — the ACI job writes server by server and re-reads its credentials (ADR-0073 update).**
 
 **Branch `feat/aci-per-server-writes`.** `AciMappingService` writes each server as soon as it is resolved. The CronJob

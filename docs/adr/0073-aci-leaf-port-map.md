@@ -36,7 +36,8 @@ exercised against the real BCS by this repo**: the client is built from the brie
   (actor SYSTEM `aci`; data `fabric`, `first_scan`, `nics_before`/`nics_after`, `leaves_before`/`leaves_after`,
   `changed_nics` capped at 20).
 - **`IngestService` carries `aci` forward** beside `openshift`, so every collector run, "Fetch now"
-  (`POST /servers/{id}/refresh`) and `POST /servers/available` keep it and never re-read it.
+  (`POST /servers/{id}/refresh`) and `POST /servers/available` keep it; since 2026-12-02 they re-read it live when
+  `aci.liveRecheck.enabled` (see that update).
 - **Targets:** every Dell (`MongoServerRepository.aci_targets`) minus `INVENTORY_ACI_EXCLUDE_SERVERS` (exact name or
   substring, any case). A server with no BMC host, or whose site is not in `INVENTORY_ACI_SITE_FABRIC_MAP`, is logged
   in the run's error list and skipped.
@@ -55,7 +56,7 @@ exercised against the real BCS by this repo**: the client is built from the brie
 - **How the cache is invalidated.** A cable moved to another port needs nothing: the iDRAC then reports that
   port's own MAC, a different key. A change on the fabric side (a leaf renamed, renumbered or moved) keeps the MAC,
   so three things cover it:
-  - a MAC older than `INVENTORY_ACI_MAC_CACHE_DAYS` (90) is looked up again (never a link-down NIC's), after the never-seen MACs and within
+  - a MAC older than `INVENTORY_ACI_MAC_CACHE_DAYS` (90) is looked up again (a link-down NIC's too since 2026-12-02), after the never-seen MACs and within
     the same budget. Each key expires at its own point in the last quarter of that age, so entries resolved
     together do not all hit the rate limit in one run. A skipped lookup keeps the cached answer; a miss deletes it;
   - a cached MAC whose port answers `/interface_info` with an error is looked up again in the same run;
@@ -103,7 +104,7 @@ exercised against the real BCS by this repo**: the client is built from the brie
 3. **Every role sees the whole section**, viewer and personal tokens included (static bindings and LLDP/CDP too):
    it is network facts, not a credential, and the people who read it are not only admins.
 4. **bmhgen does not consume `aci`**: `AvailableServerItem` is unchanged.
-5. **No live or cache-only ACI refresh per server**: the Jobs page's "Run job" on `aci-map` is enough.
+5. **No live or cache-only ACI refresh per server** (reversed 2026-12-02, see that update).
 
 ### Edge cases, with their source
 
@@ -117,8 +118,7 @@ From the operator's brief (the ~750-server run) unless marked otherwise; `app.do
   `INVENTORY_ACI_MAC_FIXUPS` (JSON, corrupted to true MAC, hand-verified) is the only repair. Without one the NIC is
   `unresolved` with an error naming the variable.
 - **`SwitchConnectionID: "No Link"`** is a NIC with no cable or no LLDP: not stored. **`StaleData: "Stale"`** is a
-  link that is down, the rest last-known: such a NIC is not looked up unless the MAC is cached, and is
-  `link_down`.
+  link that is down, the rest last-known: such a NIC is `link_down` and, since 2026-12-02, looked up like any other (its details are kept).
 - **`/leaf_port_by_mac` is rate-limited per username, 10 a minute and 50 an hour, per BCS pod.** Each account keeps
   its own JWT and pacing: `aci.lookupIntervalSeconds` (36) between calls at least, growing ×1.6 on a 429
   to a 90 s ceiling and shrinking ×0.95 on success back to that floor, plus a 70 s cooldown after a 429, which also rotates to the next ready account. When every
@@ -155,7 +155,7 @@ From the operator's brief (the ~750-server run) unless marked otherwise; `app.do
 - **`flock` against overlapping runs.** `concurrencyPolicy: Forbid` does it at the scheduler.
 - **A live ACI read in `POST /servers/available` or "Fetch now".** Operator discussion 2026-11-30: a burst of those
   would spend the BCS rate limit the weekly job needs, and an API request cannot wait minutes for a paced lookup. A
-  refresh with a live port read and no `/leaf_port_by_mac` is a later step.
+  refresh with a live port read and no `/leaf_port_by_mac` was a later step; it is the 2026-12-02 update.
 
 ## Consequences
 
@@ -322,3 +322,30 @@ for each server it writes.
 `mac_location` MAC. `ServerRow` carries `leaves` and `aci_macs` (under 150 bytes for a scanned server), and
 `search_tokens` includes them for `GET /servers?search=`; the job rebuilds the tokens after each write. The first
 collector run after the upgrade rewrites each scanned server once.
+
+## Update 2026-12-02: down NICs keep their data, two more critical rules, live recheck
+
+Operator requests.
+- **A link-down NIC is looked up too** (`/leaf_port_by_mac` or `/mac_location`, then `interface_info`) and keeps switch
+  port, speed, optic, AEP, VPC and LLDP, with status `link_down`. A cached MAC costs no BCS call; an uncached one is
+  one lookup. An own-MAC NIC is looked up only when its stored `aci` already lists it (a port never seen cabled is
+  unused). When BCS no longer knows the MAC, the last-known data stays, stale.
+- **Connectivity tab layout:** one card per NIC; the host NICs (by FQDD) come first, the iDRAC port (`iDRAC.Embedded.1`
+  or `iDRAC.Embedded.1-1`, both exist in the estate) last, whatever is down.
+- **Two Dell-wide CRITICAL rules**, skipped without `aci` and, like every `network` policy, when no link state was
+  read: `network.idrac_link_down` (an `iDRAC.Embedded*` port is `link_down`: the BMC will not be reachable) and
+  `network.aci_fewer_than_two_nics_up` (fewer than two non-iDRAC NICs not `link_down` in the fabric view, so a scanned
+  server with no NIC up also fires). The second complements `network.single_link_up` and `all_links_down`, which read
+  the collector's link state. The verdict moves with the weekly job, or at once on the live recheck.
+- **Live recheck (opt-in, `aci.liveRecheck.enabled`, off by default).** "Fetch now" (`POST /servers/{id}/refresh`) and
+  the live recheck of `POST /servers/available` re-read a Dell server's `aci` after the vendor read: the iDRAC's
+  switch connections, the MAC to port answers already in `aci_mac_cache`, and `interface_info` (not limited). A
+  MAC the job never resolved, and every `/mac_location` answer, keeps its stored answer until the weekly run
+  (those calls are limited); an own-MAC NIC's stored port is read again. It is bounded by
+  `aci.liveRecheck.timeoutSeconds` (20 s) and a failure never fails the request. The API pod then mounts
+  `<release>-aci-credentials` (BCS accounts and the iDRAC login), which the shared Secret kept out of the Route-exposed
+  pod: that is why it is off by default. `INVENTORY_ACI_LIVE_RECHECK_ENABLED`, `INVENTORY_ACI_LIVE_TIMEOUT_SECONDS`.
+- `network.aci_fewer_than_two_nics_up` has no `GT 0` guard on the NIC total on purpose: a scanned server whose NICs are all
+  absent ("No Link" is not stored) must fire. The live refresh reloads the health policies on every call and re-reads
+  the BCS accounts from the mounted Secret.
+- **Upgrade:** from 7.5.0 an unknown policy metric is skipped and logged, so the two new rules need no order.

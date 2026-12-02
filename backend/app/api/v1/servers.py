@@ -57,6 +57,7 @@ from app.api.v1.schemas import (
     ServerSummary,
     VmHostResponse,
 )
+from app.application.services.aci_live import AciLiveRefresh
 from app.application.services.audit_service import AuditService
 from app.application.services.available_servers import (
     AmbiguousServerNameError,
@@ -360,11 +361,25 @@ async def _ingest_service(
     )
 
 
+def _aci_live(request: Request) -> AciLiveRefresh | None:
+    """
+    The process-wide live ACI refresh, when it is switched on.
+
+    Args:
+        request (Request): The current request.
+
+    Returns:
+        AciLiveRefresh | None: Built at startup; None when off or misconfigured.
+    """
+    return getattr(request.app.state, "aci_live", None)
+
+
 async def _available_servers_service(
     repo: Annotated[MongoServerRepository, Depends(_server_repo)],
     ingest_service: Annotated[IngestService, Depends(_ingest_service)],
     reservations: Annotated[ReservationService, Depends(_reservation_service)],
     settings: Annotated[Settings, Depends(get_settings)],
+    request: Request,
 ) -> AvailableServersService:
     """
     Build the `/servers/available` resolver for one request.
@@ -376,10 +391,12 @@ async def _available_servers_service(
         reservations (ReservationService): Locks and releases a candidate (`POST`).
         settings (Settings): Supplies the capacity-alias catalog, the attempt cap and
             resolves each manager type's provider.
+        request (Request): Carries the process-wide live ACI refresh, when it is on.
 
     Returns:
         AvailableServersService: A service bound to those dependencies.
     """
+    aci_live = _aci_live(request)
     return AvailableServersService(
         repo=repo,
         ingest=ingest_service,
@@ -389,7 +406,9 @@ async def _available_servers_service(
         capacity_aliases=capacity_alias_catalog(settings.capacity_aliases),
         reservations=reservations,
         max_attempts=settings.available_max_attempts,
-        recheck_timeout=lambda manager_type: recheck_budget_seconds(manager_type, settings),
+        recheck_timeout=lambda manager_type: recheck_budget_seconds(manager_type, settings)
+        + (settings.aci_live_timeout_seconds + 5 if aci_live else 0),
+        aci_live=aci_live,
     )
 
 
@@ -398,6 +417,7 @@ async def _server_refresh_service(
     ingest_service: Annotated[IngestService, Depends(_ingest_service)],
     audit: Annotated[AuditService, Depends(_audit_service)],
     settings: Annotated[Settings, Depends(get_settings)],
+    request: Request,
 ) -> ServerRefreshService:
     """
     Build the `POST /servers/{id}/refresh` service for one request.
@@ -407,6 +427,7 @@ async def _server_refresh_service(
         ingest_service (IngestService): Persists the freshly read record.
         audit (AuditService): Records `SERVER_REFRESHED`.
         settings (Settings): Resolves each manager type's provider.
+        request (Request): Carries the process-wide live ACI refresh, when it is on.
 
     Returns:
         ServerRefreshService: A service bound to those dependencies.
@@ -418,6 +439,7 @@ async def _server_refresh_service(
             manager_type, settings=settings
         ),
         audit=audit,
+        aci_live=_aci_live(request),
     )
 
 
