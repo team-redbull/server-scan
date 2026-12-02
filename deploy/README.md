@@ -698,7 +698,8 @@ API and writes an `aci` section onto the server. Every write of a server's `aci`
   Keep `aci_mac_cache`.
 - **Mapping.** `siteFabricMap` maps a site code to its ACI fabric (`bat-yam: Fabric-A`); a Dell server whose site is
   not in it is logged as an error and skipped. `excludeServers` (exact names or substrings) and `macFixups` (corrupted
-  MAC -> true MAC, hand-verified) are optional; `idracConcurrency` (16), `lookupIntervalSeconds` (36, the
+  MAC -> true MAC, hand-verified) are optional; `idracConcurrency` (16), `cachedServerConcurrency` (4, servers finished at once from the cache; change it in a running job with
+  `oc edit configmap <release>-aci-tuning`, picked up within a minute; Argo or `helm upgrade` resets it), `lookupIntervalSeconds` (36, the
   least gap between one account's lookups) and `macCacheDays` (90) are the other knobs.
   `resources` is merged over the defaults, so overriding one key keeps the memory limit.
 - **Cache.** A moved cable is picked up by itself (a new switch-port MAC). After leaves are renamed, renumbered or

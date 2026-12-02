@@ -349,3 +349,13 @@ Operator requests.
   absent ("No Link" is not stored) must fire. The live refresh reloads the health policies on every call and re-reads
   the BCS accounts from the mounted Secret.
 - **Upgrade:** from 7.5.0 an unknown policy metric is skipped and logged, so the two new rules need no order.
+
+### Cached-server concurrency is live-editable
+
+The phase that finishes servers answered from the cache was a constant 4 wide. It is now
+`aci.cachedServerConcurrency` (`INVENTORY_ACI_CACHED_SERVER_CONCURRENCY`, 1 to 32, default 4), also rendered
+into ConfigMap `<release>-aci-tuning` and mounted as a directory (never a subPath, which is not updated).
+The phase is a pool of up to 32 workers; before each server a worker asks the file for the width and idles
+while its index is at or above it, so a change reaches a running job within the kubelet's sync (about a
+minute). A missing, empty or malformed value keeps the last good one (`aci.cached_concurrency_invalid`).
+An Argo sync or `helm upgrade` resets the ConfigMap to the values file.

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import ssl
+from collections.abc import Callable
 from datetime import timedelta
 
 import structlog
@@ -73,6 +74,42 @@ def parse_fixups(raw: str) -> dict[str, str]:
     return {normalize_mac(k): normalize_mac(v) for k, v in data.items()}
 
 
+CACHED_CONCURRENCY = "INVENTORY_ACI_CACHED_SERVER_CONCURRENCY"
+
+
+def cached_concurrency(settings: Settings) -> Callable[[], int]:
+    """
+    The cached-server phase's width, re-read from the mounted tuning file while the job runs.
+
+    Args:
+        settings (Settings): The process settings.
+
+    Returns:
+        Callable[[], int]: The current value; a bad or missing file keeps the last good one.
+    """
+    files = CredentialFiles(
+        settings.aci_tuning_dir, {CACHED_CONCURRENCY: str(settings.aci_cached_server_concurrency)}
+    )
+    last = settings.aci_cached_server_concurrency
+
+    def current() -> int:
+        nonlocal last
+        raw = files.get(CACHED_CONCURRENCY).strip()
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 0
+        if value < 1:
+            logger.warning("aci.cached_concurrency_invalid", value=raw, keeping=last)
+            return last
+        if value != last:
+            logger.info("aci.cached_concurrency_changed", old=last, new=value)
+            last = value
+        return last
+
+    return current
+
+
 def credential_files(settings: Settings) -> CredentialFiles:
     """
     The credentials as they are now: the mounted files, else the environment.
@@ -134,6 +171,7 @@ def build_config(settings: Settings, *, dry_run: bool) -> AciConfig:
         exclude=[e.strip().lower() for e in settings.aci_exclude_servers.split(",") if e.strip()],
         mac_fixups=parse_fixups(settings.aci_mac_fixups),
         idrac_concurrency=settings.aci_idrac_concurrency,
+        cached_server_concurrency=settings.aci_cached_server_concurrency,
         mac_max_age=timedelta(days=settings.aci_mac_cache_days),
         lookup_budget_seconds=settings.aci_lookup_budget_seconds,
         dry_run=dry_run,

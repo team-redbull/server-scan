@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -59,7 +60,7 @@ _PORT_GRACE_SECONDS = 1800
 _ERROR_KINDS = frozenset({"site", "write", "redfish"})
 _MAX_ATTEMPTS = 3
 _INTERFACE_CONCURRENCY = 4
-_CACHED_SERVER_CONCURRENCY = 4
+MAX_CACHED_SERVER_CONCURRENCY = 32
 
 
 class AciRepository(Protocol):
@@ -162,6 +163,7 @@ class AciConfig:
         exclude (list[str]): Lowercased names or name substrings to leave out.
         mac_fixups (Mapping[str, str]): Corrupted MAC -> true MAC, normalized.
         idrac_concurrency (int): iDRACs read at once.
+        cached_server_concurrency (int): Servers answered from the cache finished at once.
         mac_max_age (timedelta): The longest a cached MAC resolution is trusted unverified.
         lookup_budget_seconds (float): Wall clock for rate-limited lookups and their waits.
         dry_run (bool): Read and resolve, but write nothing (the cache included).
@@ -171,6 +173,7 @@ class AciConfig:
     exclude: list[str] = field(default_factory=list)
     mac_fixups: Mapping[str, str] = field(default_factory=dict)
     idrac_concurrency: int = 16
+    cached_server_concurrency: int = 4
     mac_max_age: timedelta = timedelta(days=90)
     lookup_budget_seconds: float = 36000.0
     dry_run: bool = False
@@ -327,6 +330,7 @@ class AciMappingService:
         reload: Callable[[], Awaitable[bool | None]] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         health: HealthJudge | None = None,
+        cached_concurrency: Callable[[], int] | None = None,
     ) -> None:
         """
         Wire the job's collaborators. No I/O happens here.
@@ -343,7 +347,10 @@ class AciMappingService:
                 True when it did; awaited before each server and lookup, and while waiting.
             sleep (Callable[[float], Awaitable[None]]): Sleep, a test seam.
             health (HealthJudge | None): When given, a written server's health is judged again.
+            cached_concurrency (Callable[[], int] | None): The current width of the cached-server
+                phase, asked before each server so it can change mid-run; defaults to the config.
         """
+        self._cached_concurrency = cached_concurrency
         self._repo = repo
         self._cache = cache
         self._fabric = fabric
@@ -355,6 +362,20 @@ class AciMappingService:
         self._sleep = sleep
         self._health = health
         self._policies: list[HealthPolicy] | None = None
+
+    def _cached_limit(self) -> int:
+        """
+        How many cached servers may be finished at once right now.
+
+        Returns:
+            int: The live value, else the config's, at least 1 and at most the worker cap.
+        """
+        wanted = (
+            self._cached_concurrency()
+            if self._cached_concurrency
+            else self._config.cached_server_concurrency
+        )
+        return max(1, min(MAX_CACHED_SERVER_CONCURRENCY, wanted))
 
     async def _refresh(self) -> bool:
         """
@@ -1195,13 +1216,17 @@ class AciMappingService:
         )
 
         phase = self._clock()
-        slots = asyncio.Semaphore(_CACHED_SERVER_CONCURRENCY)
+        queue = deque(ready)
 
-        async def cached(target: _Target) -> None:
-            async with slots:
-                await self._finish(target, run, phase, recheck=False)
+        async def worker(index: int) -> None:
+            while queue:
+                if index >= self._cached_limit():
+                    await asyncio.sleep(1)
+                    continue
+                await self._finish(queue.popleft(), run, phase, recheck=False)
 
-        await asyncio.gather(*(cached(t) for t in ready))
+        workers = min(MAX_CACHED_SERVER_CONCURRENCY, len(ready))
+        await asyncio.gather(*(worker(i) for i in range(workers)))
         self._phase_done("aci.phase_cached_servers_done", run, phase)
 
         phase = self._clock()

@@ -719,6 +719,11 @@ aci:
   macFixups: {}
   # iDRACs read at once.
   idracConcurrency: 16
+  # Servers answered from the cache finished at once (1 to 32). Rendered into ConfigMap
+  # <release>-aci-tuning, mounted at /etc/aci-tuning and re-read before each server, so
+  # `oc edit configmap <release>-aci-tuning` changes a running job within about a minute.
+  # A `helm upgrade` or an Argo sync resets the ConfigMap to this value.
+  cachedServerConcurrency: 4
   # Least seconds between one BCS account's lookups. BCS allows 50 an hour per account on each
   # of its pods, and every lookup opens a new connection so they spread. Raise it if the log
   # shows many aci.bcs_rate_limited lines.

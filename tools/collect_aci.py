@@ -27,6 +27,7 @@ from app.application.services.aci_setup import (
     build_bcs,
     build_config,
     build_reader,
+    cached_concurrency,
     credential_files,
 )
 from app.application.services.audit_service import AuditService
@@ -175,6 +176,7 @@ async def _run(args: argparse.Namespace) -> int:
             ),
             config=config,
             reload=BcsAccountsReloader(files, bcs, raw_accounts),
+            cached_concurrency=cached_concurrency(settings),
         )
         summary = await service.run()
         if bcs.failed_logins:

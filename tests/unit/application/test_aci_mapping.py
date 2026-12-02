@@ -1341,3 +1341,14 @@ async def test_a_live_refresh_never_turns_an_unlearned_mac_into_ok() -> None:
 
     assert fabric.interface_calls == 0
     assert repo.docs[0]["aci"]["nics"][0]["status"] == AciNicStatus.MAC_NOT_LEARNED
+
+
+def test_the_cached_phase_width_is_asked_each_time_and_bounded() -> None:
+    widths = iter([1, 3])
+    service, *_ = _service(_Repo([]), _Reader({}))
+    service._cached_concurrency = lambda: next(widths)
+    assert [service._cached_limit(), service._cached_limit()] == [1, 3]
+    service._cached_concurrency = lambda: 999
+    assert service._cached_limit() == 32
+    service._cached_concurrency = lambda: 0
+    assert service._cached_limit() == 1

@@ -1,0 +1,14 @@
+{{- /* The aci-map CronJob's live-editable knobs, mounted as files (no subPath) so a running job re-reads them. */ -}}
+{{- $aci := .Values.aci | default dict }}
+{{- if $aci.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-aci-tuning
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}-aci-tuning
+    app.kubernetes.io/component: maintenance
+    app.kubernetes.io/part-of: server-scan
+data:
+  INVENTORY_ACI_CACHED_SERVER_CONCURRENCY: {{ ternary $aci.cachedServerConcurrency 4 (hasKey $aci "cachedServerConcurrency") | quote }}
+{{- end }}

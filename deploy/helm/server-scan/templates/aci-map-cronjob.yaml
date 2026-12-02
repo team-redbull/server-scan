@@ -86,6 +86,10 @@ spec:
                   value: {{ toJson ($aci.macFixups | default dict) | quote }}
                 - name: INVENTORY_ACI_IDRAC_CONCURRENCY
                   value: {{ ternary $aci.idracConcurrency 16 (hasKey $aci "idracConcurrency") | quote }}
+                - name: INVENTORY_ACI_CACHED_SERVER_CONCURRENCY
+                  value: {{ ternary $aci.cachedServerConcurrency 4 (hasKey $aci "cachedServerConcurrency") | quote }}
+                - name: INVENTORY_ACI_TUNING_DIR
+                  value: /etc/aci-tuning
                 - name: INVENTORY_ACI_LOOKUP_INTERVAL_SECONDS
                   value: {{ ternary $aci.lookupIntervalSeconds 36 (hasKey $aci "lookupIntervalSeconds") | quote }}
                 - name: INVENTORY_ACI_MAC_CACHE_DAYS
@@ -111,6 +115,9 @@ spec:
                 - name: aci-credentials
                   mountPath: /etc/aci-credentials
                   readOnly: true
+                - name: aci-tuning
+                  mountPath: /etc/aci-tuning
+                  readOnly: true
                 {{- if $caCM }}
                 - name: aci-bcs-ca
                   mountPath: /etc/aci-bcs-ca
@@ -130,6 +137,10 @@ spec:
                 seccompProfile:
                   type: RuntimeDefault
           volumes:
+            - name: aci-tuning
+              configMap:
+                name: {{ .Release.Name }}-aci-tuning
+                optional: true
             - name: aci-credentials
               projected:
                 sources:

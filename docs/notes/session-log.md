@@ -8,6 +8,15 @@ is the narrative a session reads to pick up where the last one stopped.
 
 ---
 
+**2026-12-02 — down NICs keep their data, two critical rules, live ACI recheck (ADR-0073 update 2026-12-02).**
+Moved to `docs/notes/session-log.md`: the first-live-run fixes (PR #51, released as 7.5.0: `/mac_location` fallback,
+`network.not_trunk`, search by leaf; upgrade collectors before server-scan once, drop `aci_interface_cache`).
+
+**Branch `feat/aci-down-nics-live-recheck`.** A link-down NIC is looked up and keeps its details; the Connectivity tab
+shows host NICs then the iDRAC port; `network.idrac_link_down` and `network.aci_fewer_than_two_nics_up` (Dell, CRITICAL);
+"Fetch now" and `/servers/available` re-read `aci` through `AciLiveRefresh` when `aci.liveRecheck.enabled` (off by
+default: it mounts the BCS accounts into the API pod). Not verified on real hardware.
+
 **2026-12-01 — fixes from the first live ACI run (PR #51, 7.5.0).** Plain ports sent whole, a new connection per lookup
 with a 36 s gap, one retry, the interface cache removed; `/mac_location` fallback for iDRACs with no switch view
 (`vpc_dual_homed`, `mac_not_learned`); `network.not_trunk` for Dell hosted-cluster servers; `/servers` search by leaf and
