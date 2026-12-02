@@ -2056,7 +2056,7 @@ accounts and iDRAC login are re-read from `INVENTORY_ACI_CREDENTIALS_DIR` while 
 (`app.infrastructure.aci.credentials`). `AciMappingService` (`app.application.services.aci_mapping`) takes every Dell
 (`MongoServerRepository.aci_targets`) minus `INVENTORY_ACI_EXCLUDE_SERVERS`, maps its site to a fabric through
 `INVENTORY_ACI_SITE_FABRIC_MAP` only (unmapped = logged, skipped), reads each iDRAC's `DellSwitchConnections` with the
-job's own iDRAC login (`app.infrastructure.aci.idrac_switch`, `INVENTORY_ACI_IDRAC_CONCURRENCY` at once), repairs
+job's own iDRAC login (`app.infrastructure.aci.idrac_switch`, `INVENTORY_ACI_IDRAC_CONCURRENCY` at once; eight other knobs, among them the cached-server width, are re-read mid-run from the mounted `aci-tuning` ConfigMap through `app.infrastructure.aci.tuning.AciTuning`), repairs
 known MAC corruptions (`app.domain.services.aci.mac_candidates`), resolves each switch-port MAC through the MAC cache
 and then BCS `/leaf_port_by_mac` (`app.infrastructure.aci.bcs_client`: one JWT and pacing state per account, a 429
 rotates to the next one, and when all are limited the job waits and retries the MAC, within

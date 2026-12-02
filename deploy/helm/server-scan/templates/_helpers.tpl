@@ -84,3 +84,19 @@ block at all (the platform repo's, until it adds one) gets values.yaml's default
 - name: INVENTORY_WARRANTY_EXPIRING_DAYS
   value: {{ ternary $w.expiringDays 90 (hasKey $w "expiringDays") | quote }}
 {{- end -}}
+
+{{- /* The aci-map CronJob's live-editable knobs as JSON, variable name -> value. One place for the ConfigMap and the CronJob env. A key absent from the platform repo's values falls back to the built-in default. */}}
+{{- define "serverScan.aciTuning" -}}
+{{- $aci := .Values.aci | default dict -}}
+{{- $waits := ternary $aci.rateLimitWaitsSeconds (list 70 300 600) (hasKey $aci "rateLimitWaitsSeconds") -}}
+{{- dict
+  "INVENTORY_ACI_CACHED_SERVER_CONCURRENCY" (ternary $aci.cachedServerConcurrency 4 (hasKey $aci "cachedServerConcurrency") | toString)
+  "INVENTORY_ACI_INTERFACE_CONCURRENCY" (ternary $aci.interfaceConcurrency 4 (hasKey $aci "interfaceConcurrency") | toString)
+  "INVENTORY_ACI_RATE_LIMIT_WAITS_SECONDS" (join "," ($waits | toStrings))
+  "INVENTORY_ACI_PORT_ERROR_GRACE_SECONDS" (ternary $aci.portErrorGraceSeconds 1800 (hasKey $aci "portErrorGraceSeconds") | toString)
+  "INVENTORY_ACI_WRITE_ATTEMPTS" (ternary $aci.writeAttempts 3 (hasKey $aci "writeAttempts") | toString)
+  "INVENTORY_ACI_CREDENTIAL_RELOAD_SECONDS" (ternary $aci.credentialReloadSeconds 60 (hasKey $aci "credentialReloadSeconds") | toString)
+  "INVENTORY_ACI_MAX_BAD_LOGINS" (ternary $aci.maxBadLogins 3 (hasKey $aci "maxBadLogins") | toString)
+  "INVENTORY_ACI_BCS_TIMEOUT_SECONDS" (ternary $aci.bcsTimeoutSeconds 30 (hasKey $aci "bcsTimeoutSeconds") | toString)
+  | toJson -}}
+{{- end }}

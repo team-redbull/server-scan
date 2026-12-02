@@ -1,0 +1,16 @@
+{{- /* The aci-map CronJob's live-editable knobs, mounted as files (no subPath) so a running job re-reads them. */ -}}
+{{- $aci := .Values.aci | default dict }}
+{{- if $aci.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-aci-tuning
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}-aci-tuning
+    app.kubernetes.io/component: maintenance
+    app.kubernetes.io/part-of: server-scan
+data:
+  {{- range $name, $value := include "serverScan.aciTuning" . | fromJson }}
+  {{ $name }}: {{ $value | quote }}
+  {{- end }}
+{{- end }}

@@ -719,6 +719,26 @@ aci:
   macFixups: {}
   # iDRACs read at once.
   idracConcurrency: 16
+  # The eight values below are rendered into ConfigMap <release>-aci-tuning, mounted at
+  # /etc/aci-tuning and re-read while the job runs: `oc edit configmap <release>-aci-tuning`
+  # changes a running job within about a minute. A bad value keeps the last good one. A
+  # `helm upgrade` or an Argo sync resets the ConfigMap to these. Ranges are in ADR-0073.
+  # Servers answered from the cache finished at once (1 to 32).
+  cachedServerConcurrency: 4
+  # Port (interface_info) reads at once (1 to 16). Not rate limited.
+  interfaceConcurrency: 4
+  # Seconds waited after a rate limit on every account: first, second, then the last repeats.
+  rateLimitWaitsSeconds: [70, 300, 600]
+  # Seconds past the lookup budget that port reads may still run (0 to 86400).
+  portErrorGraceSeconds: 1800
+  # Writes tried when a server changes mid-write (1 to 10).
+  writeAttempts: 3
+  # Longest seconds between two credential re-reads while waiting on a rate limit (1 to 3600).
+  credentialReloadSeconds: 60
+  # Failed BCS logins before an account is dropped for the run (1 to 10).
+  maxBadLogins: 3
+  # Seconds per BCS request (1 to 600).
+  bcsTimeoutSeconds: 30
   # Least seconds between one BCS account's lookups. BCS allows 50 an hour per account on each
   # of its pods, and every lookup opens a new connection so they spread. Raise it if the log
   # shows many aci.bcs_rate_limited lines.

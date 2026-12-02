@@ -30,7 +30,7 @@ exercised against the real BCS by this repo**: the client is built from the brie
   no NIC with a link. Per NIC: `nic_fqdd`, `switch_port_mac`/`switch_port_label`, `leaf`, `leaf_dn`, `port`, `speed`,
   `gbic`, `aep`, `mode`, `vpc_policy`, `static_bindings`, `lldp`, `cdp`, `stale`, `status`
   (`ok|link_down|unresolved|interface_error|vpc_dual_homed|mac_not_learned`) and `error`.
-- **Written like the warranty sync (ADR-0070):** a revision CAS (`MongoServerRepository.set_aci`, 3 attempts, then
+- **Written like the warranty sync (ADR-0070):** a revision CAS (`MongoServerRepository.set_aci`, 3 attempts by default, then
   counted as a conflict and retried next week), and only when the content changed: everything but `observed_at` is
   compared, so `observed_at` is when the content last changed. One `ACI_CHANGED` audit event per write
   (actor SYSTEM `aci`; data `fabric`, `first_scan`, `nics_before`/`nics_after`, `leaves_before`/`leaves_after`,
@@ -68,7 +68,7 @@ exercised against the real BCS by this repo**: the client is built from the brie
   Residual risk: a renumbered leaf whose old node number now belongs to another switch answers without an error and
   is believed until the MAC is verified, up to 90 days.
 - **A lookup budget:** `INVENTORY_ACI_LOOKUP_BUDGET_SECONDS` (36000), counted from the start of the run, stops
-  starting new MAC lookups and rate-limit waits (`interface_info`, which is not limited, gets 30 minutes more), so a
+  starting new MAC lookups and rate-limit waits (`interface_info`, which is not limited, gets 30 minutes more by default), so a
   slow run still writes what it resolved before `activeDeadlineSeconds`; the rest keep their last-known data and are
   tried again by the next run. The chart refuses a budget less than an hour below the deadline.
 - **Exit codes:** 0 done (per-server problems are `aci.server_error` log lines); 1 no BCS account could log in, or
@@ -123,9 +123,9 @@ From the operator's brief (the ~750-server run) unless marked otherwise; `app.do
   its own JWT and pacing: `aci.lookupIntervalSeconds` (36) between calls at least, growing ×1.6 on a 429
   to a 90 s ceiling and shrinking ×0.95 on success back to that floor, plus a 70 s cooldown after a 429, which also rotates to the next ready account. When every
   account answers 429 the job waits and tries the same MAC again (2026-12-01 update on waiting). More accounts
-  (`INVENTORY_ACI_BCS_ACCOUNTS`) or a smaller interval are the ways to go faster. `/interface_info` is not limited (4 at once).
+  (`INVENTORY_ACI_BCS_ACCOUNTS`) or a smaller interval are the ways to go faster. `/interface_info` is not limited (4 at once by default).
 - **Login answers `{"answer": "<jwt>"}`; a rejected one answers `{"answer": "false"}`**, or a 401/403, which disables that account
-  until its password is changed. A 5xx, a 429, a timeout or an unexpected body does not at once: the account waits 70 s
+  until its password is changed. A 5xx, a 429, a timeout or an unexpected body does not at once: the account waits 70 s (default)
   before the next login, and three unexpected answers in a row disable it too (2026-12-01 update).
 - **An expired token is a 401 whose body says `Error decoding token`**: the client recognises the body whatever the
   status (except a 429, which is always a rate limit), also treats any 401 as expiry, and logs in again once. A token
@@ -217,7 +217,7 @@ mounts are not), typically within a minute or two. The CronJob mounts `<release>
 login before each iDRAC read. An added user or changed password is logged in at once (a changed password clears a
 rejection); a removed user is dropped; unchanged users keep their pacing; a malformed or empty value keeps the
 current one. A BCS login runs once at a time per account, so a wrong password is not sent several times at once; a
-401/403 or `"false"` disables the account until its password changes, any other failure waits 70 s, and three
+401/403 or `"false"` disables the account until its password changes, any other failure waits 70 s (default), and three (default)
 unexpected non-429, below-500 answers in a row disable it. A mounted value is used byte for byte, as the environment
 variable was. A password change keeps the account's pacing. Every
 failed BCS login is ERROR (`bcs_login_rejected`, `bcs_login_failed`), `bcs_accounts` lists the
@@ -242,8 +242,8 @@ even if a later rewrite of it conflicts.
 
 The first live run logged `lookup skipped ... every BCS account was rate-limited` (operator): once every account had
 answered 429, that MAC was given up for the week, and the next one usually hit the same wall, with hours of budget
-left. Now `AciMappingService` waits 70 s, then 300 s, then 600 s for each further try, and sends the same MAC again;
-the next MAC starts at 70 s. The pause is slept in 60 s steps, re-reading the credentials after each, and ends at once
+left. Now `AciMappingService` waits 70 s, then 300 s, then 600 s (defaults) for each further try, and sends the same MAC again;
+the next MAC starts at 70 s. The pause is slept in 60 s steps (default), re-reading the credentials after each, and ends at once
 when they change, so adding a user unblocks a waiting run. A pause that would pass the lookup budget is not taken: the
 MAC is skipped as before and the server is still written. No lookup is sent at or after the budget, whether a
 pause, the account's own pacing or a slow credential reload would carry it past. An account whose expired token cannot
@@ -349,3 +349,28 @@ Operator requests.
   absent ("No Link" is not stored) must fire. The live refresh reloads the health policies on every call and re-reads
   the BCS accounts from the mounted Secret.
 - **Upgrade:** from 7.5.0 an unknown policy metric is skipped and logged, so the two new rules need no order.
+
+### Eight knobs are live-editable
+
+Eight values that were constants (or env-only) are Helm values and re-read while the job runs. They render into
+ConfigMap `<release>-aci-tuning`, mounted as a directory at `/etc/aci-tuning` (never a subPath, which is not updated),
+and `app.infrastructure.aci.tuning.AciTuning` reads the file of each name on every use. The kubelet syncs a ConfigMap
+edit in about a minute. Order of precedence: file, then the environment, then the built-in default. A missing, empty,
+malformed or out-of-range file keeps the last good value and logs `aci.tuning_invalid` once.
+
+| Variable (Helm `aci.`) | Default | Range |
+|---|---|---|
+| `INVENTORY_ACI_CACHED_SERVER_CONCURRENCY` (`cachedServerConcurrency`) | 4 | 1-32 |
+| `INVENTORY_ACI_INTERFACE_CONCURRENCY` (`interfaceConcurrency`) | 4 | 1-16 |
+| `INVENTORY_ACI_RATE_LIMIT_WAITS_SECONDS` (`rateLimitWaitsSeconds`) | 70,300,600 | each 1-3600 |
+| `INVENTORY_ACI_PORT_ERROR_GRACE_SECONDS` (`portErrorGraceSeconds`) | 1800 | 0-86400 |
+| `INVENTORY_ACI_WRITE_ATTEMPTS` (`writeAttempts`) | 3 | 1-10 |
+| `INVENTORY_ACI_CREDENTIAL_RELOAD_SECONDS` (`credentialReloadSeconds`) | 60 | 1-3600 |
+| `INVENTORY_ACI_MAX_BAD_LOGINS` (`maxBadLogins`) | 3 | 1-10 |
+| `INVENTORY_ACI_BCS_TIMEOUT_SECONDS` (`bcsTimeoutSeconds`) | 30 | 1-600 |
+
+How each takes effect mid-run: the cached-server phase is a pool of up to 32 workers, and a worker idles while its
+index is at or above the current width; the port gate (`_Gate`) is asked its width on every entry; the others are read
+at each use. The BCS timeout is passed per request, so it applies to the next request. Not live: `idracConcurrency`,
+`lookupIntervalSeconds`, `lookupBudgetSeconds`, `macCacheDays`. An Argo sync or `helm upgrade` resets the ConfigMap to the
+values file. The API pod's live recheck uses the environment values only (it mounts no tuning directory).
