@@ -31,6 +31,7 @@ from app.domain.services.aci import (
     interface_arg,
     is_interface_data,
 )
+from app.infrastructure.aci.tuning import AciTuning
 
 logger = structlog.get_logger(__name__)
 
@@ -230,7 +231,6 @@ def build_verify(*, verify_tls: bool, ca_bundle: str) -> ssl.SSLContext | bool:
     return context
 
 
-_MAX_BAD_LOGINS = 3
 _RETRY_SECONDS = 10.0
 
 
@@ -245,6 +245,7 @@ class BcsClient:
         verify_tls: bool,
         timeout_seconds: float,
         ca_bundle: str = "",
+        tuning: AciTuning | None = None,
         pacing: Pacing | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -257,8 +258,9 @@ class BcsClient:
             base_url (str): The BCS origin.
             accounts (list[tuple[str, str]]): (username, password) pairs, at least one.
             verify_tls (bool): Verify the certificate.
-            timeout_seconds (float): Per-request timeout.
+            timeout_seconds (float): Per-request timeout, unless `tuning` supplies one.
             ca_bundle (str): A PEM file to trust when verifying (BCS is self-signed), or "".
+            tuning (AciTuning | None): The live timeout and bad-login limit; fixed ones when None.
             pacing (Pacing | None): Rate-limit timing; default 36 s between one account's lookups.
             transport (httpx.AsyncBaseTransport | None): A test seam.
             clock (Callable[[], float]): Monotonic clock, a test seam.
@@ -271,6 +273,9 @@ class BcsClient:
             raise BcsConfigError("INVENTORY_ACI_BCS_URL is empty.")
         if not accounts:
             raise BcsConfigError("INVENTORY_ACI_BCS_ACCOUNTS is empty.")
+        self._tuning = tuning or AciTuning(
+            env={"INVENTORY_ACI_BCS_TIMEOUT_SECONDS": str(timeout_seconds)}
+        )
         self._pacing = pacing or Pacing()
         self._accounts = [
             _Account(username=user, password=password, interval=self._pacing.start)
@@ -319,6 +324,7 @@ class BcsClient:
         if path in (_LEAF_PORT, _MAC_LOCATION):
             http = self._lookup_http
             http.cookies.clear()
+        kwargs.setdefault("timeout", self._tuning.bcs_timeout_seconds())
         async with http.stream(method, path, **kwargs) as response:
             chunks: list[bytes] = []
             size = 0
@@ -382,7 +388,7 @@ class BcsClient:
                 )
                 if reply.status_code < 500 and reply.status_code != 429:
                     account.bad_logins += 1
-                if account.bad_logins < _MAX_BAD_LOGINS:
+                if account.bad_logins < self._tuning.max_bad_logins():
                     return False
                 refused = True
             if refused or not answer or answer.lower() == "false":

@@ -300,7 +300,7 @@ long form of each entry is in the 2026-09-13 archive.
   records `RENAME_REQUESTED`, which is also its cooldown ledger; a chunk that failed as a whole is not recorded.
 - **`Server.aci` is written only by the weekly ACI job** (ADR-0073, `tools.collect_aci`, not a provider; CronJob `aci-map`
   in the `server-scan` chart, never the collectors chart, which is only for what collects servers). It writes each server as
-  it resolves it and re-reads its credentials from mounted files (never move them back to `envFrom` or a `subPath`): revision CAS,
+  it resolves it and re-reads its credentials from mounted files (never move them back to `envFrom` or a `subPath`) and eight tuning knobs from the mounted `aci-tuning` ConfigMap (`AciTuning`, editable while it runs): revision CAS,
   skipped when unchanged; `IngestService` carries it forward and "Fetch now"/`/servers/available` re-read it only with `aci.liveRecheck` and never call a limited BCS lookup (the BCS
   lookup is rate-limited per account). A server's fabric comes only from `INVENTORY_ACI_SITE_FABRIC_MAP`; unmapped = skipped.
   The MAC cache is re-verified by age (90 d, spread) and on a port error. Port details are never cached; the `interface` argument is the port whole (`1/5`, never `5`), and each
@@ -491,10 +491,11 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-12-02 — the cached-server phase width is a Helm value and live-editable (ADR-0073 update 2026-12-02).**
+**2026-12-02 — eight ACI job knobs are Helm values and live-editable (ADR-0073 update 2026-12-02).**
 Moved to `docs/notes/session-log.md`: down NICs keep their data, the two Dell critical rules, the live ACI recheck (PR #52).
 
-**Branch `feat/aci-cached-server-concurrency`** (stacked on PR #52). `aci.cachedServerConcurrency` (default 4, 1 to 32) renders
-ConfigMap `<release>-aci-tuning`, mounted at `/etc/aci-tuning` (no subPath); the job re-reads
-`INVENTORY_ACI_CACHED_SERVER_CONCURRENCY` before each server, so `oc edit configmap` resizes a running job. Argo or
-`helm upgrade` resets it. Still hardcoded: interface reads at once (4), the rate-limit waits, the CAS retries.
+**Branch `feat/aci-cached-server-concurrency`** (stacked on PR #52). `aci.cachedServerConcurrency`, `interfaceConcurrency`,
+`rateLimitWaitsSeconds`, `portErrorGraceSeconds`, `writeAttempts`, `credentialReloadSeconds`, `maxBadLogins` and
+`bcsTimeoutSeconds` render ConfigMap `<release>-aci-tuning` (mounted at `/etc/aci-tuning`, no subPath); `AciTuning`
+re-reads each file on every use, so `oc edit configmap` changes a running job. Argo or `helm upgrade` resets it. A new
+knob goes in `app.infrastructure.aci.tuning`, `serverScan.aciTuning` (`_helpers.tpl`), `values.yaml`, `.env.example`, ADR-0073.

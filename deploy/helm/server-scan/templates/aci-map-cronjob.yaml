@@ -86,8 +86,10 @@ spec:
                   value: {{ toJson ($aci.macFixups | default dict) | quote }}
                 - name: INVENTORY_ACI_IDRAC_CONCURRENCY
                   value: {{ ternary $aci.idracConcurrency 16 (hasKey $aci "idracConcurrency") | quote }}
-                - name: INVENTORY_ACI_CACHED_SERVER_CONCURRENCY
-                  value: {{ ternary $aci.cachedServerConcurrency 4 (hasKey $aci "cachedServerConcurrency") | quote }}
+                {{- range $name, $value := include "serverScan.aciTuning" . | fromJson }}
+                - name: {{ $name }}
+                  value: {{ $value | quote }}
+                {{- end }}
                 - name: INVENTORY_ACI_TUNING_DIR
                   value: /etc/aci-tuning
                 - name: INVENTORY_ACI_LOOKUP_INTERVAL_SECONDS

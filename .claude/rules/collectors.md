@@ -225,6 +225,7 @@ the global and filter on the override, silently.
   into every VM, so recreating one from a manifest without its firmware block mints a new document.
   **`INVENTORY_KUBEVIRT_CLUSTER_NAME` is required** (it is the manager id, ADR-0060); `get_one` on
   another facade's VM raises `NotThisManagersServerError` (`skipped_foreign`), never a 404.
+- **The ACI job's eight tuning knobs are read through `app.infrastructure.aci.tuning.AciTuning`**, never a module constant or `settings` inside the job: a new one needs its getter there, `serverScan.aciTuning` in `_helpers.tpl`, `values.yaml`, `.env.example` and the ADR-0073 table. The ConfigMap is mounted as a directory (a subPath is never updated).
 - **The ACI job (`tools.collect_aci`) is not a provider** (ADR-0073): never route it through `IngestService`; it writes
   `Server.aci` (`set_aci`, revision CAS, skip unchanged), which ingest carries forward, then only what derives from it (search tokens, health). A MAC whose last group is
   one digit is tried with `0` appended first, then as reported (never left-padded to `08`); one that lost its last byte needs `INVENTORY_ACI_MAC_FIXUPS`. BCS token

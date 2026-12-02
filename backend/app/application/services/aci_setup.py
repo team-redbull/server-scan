@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import ssl
-from collections.abc import Callable
 from datetime import timedelta
 
 import structlog
@@ -35,6 +34,7 @@ from app.infrastructure.aci.credentials import (
     IdracCredentialSource,
 )
 from app.infrastructure.aci.idrac_switch import IdracSwitchReader
+from app.infrastructure.aci.tuning import AciTuning
 from app.infrastructure.mongodb import MongoClientHolder
 from app.infrastructure.mongodb.aci_cache_repository import MongoAciCacheRepository
 from app.infrastructure.mongodb.audit_event_repository import MongoAuditEventRepository
@@ -74,40 +74,29 @@ def parse_fixups(raw: str) -> dict[str, str]:
     return {normalize_mac(k): normalize_mac(v) for k, v in data.items()}
 
 
-CACHED_CONCURRENCY = "INVENTORY_ACI_CACHED_SERVER_CONCURRENCY"
-
-
-def cached_concurrency(settings: Settings) -> Callable[[], int]:
+def build_tuning(settings: Settings) -> AciTuning:
     """
-    The cached-server phase's width, re-read from the mounted tuning file while the job runs.
+    The live-editable knobs: the mounted ConfigMap's files, else the environment.
 
     Args:
         settings (Settings): The process settings.
 
     Returns:
-        Callable[[], int]: The current value; a bad or missing file keeps the last good one.
+        AciTuning: Re-read on every call of a getter.
     """
-    files = CredentialFiles(
-        settings.aci_tuning_dir, {CACHED_CONCURRENCY: str(settings.aci_cached_server_concurrency)}
+    return AciTuning(
+        settings.aci_tuning_dir,
+        {
+            "INVENTORY_ACI_CACHED_SERVER_CONCURRENCY": str(settings.aci_cached_server_concurrency),
+            "INVENTORY_ACI_INTERFACE_CONCURRENCY": str(settings.aci_interface_concurrency),
+            "INVENTORY_ACI_RATE_LIMIT_WAITS_SECONDS": settings.aci_rate_limit_waits_seconds,
+            "INVENTORY_ACI_PORT_ERROR_GRACE_SECONDS": str(settings.aci_port_error_grace_seconds),
+            "INVENTORY_ACI_WRITE_ATTEMPTS": str(settings.aci_write_attempts),
+            "INVENTORY_ACI_CREDENTIAL_RELOAD_SECONDS": str(settings.aci_credential_reload_seconds),
+            "INVENTORY_ACI_MAX_BAD_LOGINS": str(settings.aci_max_bad_logins),
+            "INVENTORY_ACI_BCS_TIMEOUT_SECONDS": str(settings.aci_bcs_timeout_seconds),
+        },
     )
-    last = settings.aci_cached_server_concurrency
-
-    def current() -> int:
-        nonlocal last
-        raw = files.get(CACHED_CONCURRENCY).strip()
-        try:
-            value = int(raw)
-        except ValueError:
-            value = 0
-        if value < 1:
-            logger.warning("aci.cached_concurrency_invalid", value=raw, keeping=last)
-            return last
-        if value != last:
-            logger.info("aci.cached_concurrency_changed", old=last, new=value)
-            last = value
-        return last
-
-    return current
 
 
 def credential_files(settings: Settings) -> CredentialFiles:
@@ -171,20 +160,22 @@ def build_config(settings: Settings, *, dry_run: bool) -> AciConfig:
         exclude=[e.strip().lower() for e in settings.aci_exclude_servers.split(",") if e.strip()],
         mac_fixups=parse_fixups(settings.aci_mac_fixups),
         idrac_concurrency=settings.aci_idrac_concurrency,
-        cached_server_concurrency=settings.aci_cached_server_concurrency,
         mac_max_age=timedelta(days=settings.aci_mac_cache_days),
         lookup_budget_seconds=settings.aci_lookup_budget_seconds,
         dry_run=dry_run,
     )
 
 
-def build_bcs(settings: Settings, accounts: list[tuple[str, str]]) -> BcsClient:
+def build_bcs(
+    settings: Settings, accounts: list[tuple[str, str]], tuning: AciTuning | None = None
+) -> BcsClient:
     """
     The BCS client for these accounts, with the configured pacing and TLS.
 
     Args:
         settings (Settings): The process settings.
         accounts (list[tuple[str, str]]): The parsed BCS accounts.
+        tuning (AciTuning | None): The live knobs; the environment's when None.
 
     Returns:
         BcsClient: Not yet logged in.
@@ -195,6 +186,7 @@ def build_bcs(settings: Settings, accounts: list[tuple[str, str]]) -> BcsClient:
         verify_tls=settings.aci_bcs_verify_tls,
         timeout_seconds=settings.aci_bcs_timeout_seconds,
         ca_bundle=settings.aci_bcs_ca_bundle,
+        tuning=tuning or build_tuning(settings),
         pacing=Pacing(
             start=settings.aci_lookup_interval_seconds,
             floor=settings.aci_lookup_interval_seconds,
@@ -242,7 +234,8 @@ def build_live_refresh(settings: Settings, mongo: MongoClientHolder) -> AciLiveR
         config = build_config(settings, dry_run=False)
         files = credential_files(settings)
         raw_accounts = files.get(BCS_ACCOUNTS)
-        bcs = build_bcs(settings, parse_accounts(raw_accounts))
+        tuning = build_tuning(settings)
+        bcs = build_bcs(settings, parse_accounts(raw_accounts), tuning)
         reader = build_reader(settings, files)
     except (ConfigError, BcsConfigError, OSError, ssl.SSLError) as exc:
         logger.error("aci.live_refresh_disabled", error=str(exc))  # noqa: TRY400 - the cause
@@ -258,6 +251,7 @@ def build_live_refresh(settings: Settings, mongo: MongoClientHolder) -> AciLiveR
         ),
         config=config,
         reload=BcsAccountsReloader(files, bcs, raw_accounts),
+        tuning=tuning,
     )
     logger.info("aci.live_refresh_enabled", bcs_url=settings.aci_bcs_url)
     return AciLiveRefresh(

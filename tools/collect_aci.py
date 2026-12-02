@@ -27,7 +27,7 @@ from app.application.services.aci_setup import (
     build_bcs,
     build_config,
     build_reader,
-    cached_concurrency,
+    build_tuning,
     credential_files,
 )
 from app.application.services.audit_service import AuditService
@@ -138,7 +138,8 @@ async def _run(args: argparse.Namespace) -> int:
         files = credential_files(settings)
         raw_accounts = files.get(BCS_ACCOUNTS)
         accounts = parse_accounts(raw_accounts)
-        bcs = build_bcs(settings, accounts)
+        tuning = build_tuning(settings)
+        bcs = build_bcs(settings, accounts, tuning)
     except (ConfigError, BcsConfigError, OSError, ssl.SSLError) as exc:
         logger.error("aci.config_invalid", error=str(exc))  # noqa: TRY400 - the message is the cause
         return EXIT_CONFIG
@@ -176,7 +177,7 @@ async def _run(args: argparse.Namespace) -> int:
             ),
             config=config,
             reload=BcsAccountsReloader(files, bcs, raw_accounts),
-            cached_concurrency=cached_concurrency(settings),
+            tuning=tuning,
         )
         summary = await service.run()
         if bcs.failed_logins:

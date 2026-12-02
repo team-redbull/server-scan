@@ -673,7 +673,7 @@ API and writes an `aci` section onto the server. Every write of a server's `aci`
   cold first run with one BCS account can take most of a night). `lookupBudgetSeconds` (36000) counts from the start of
   the run and must stay at least an hour below `activeDeadlineSeconds` so the remaining servers are still written; the
   render fails otherwise. `jobTtlSeconds` (604800, 7 days) keeps a finished Job and its log until the next run.
-- **Rate limit.** When every BCS account answers 429 the job waits (70 s, 5 min, then 10 min) and retries the same
+- **Rate limit.** When every BCS account answers 429 the job waits (by default 70 s, 5 min, then 10 min: `rateLimitWaitsSeconds`) and retries the same
   MAC instead of skipping it, logging `aci.waiting_for_rate_limit`; a user added to the Secret ends the wait. A first
   scan can therefore stay active until the lookup budget is spent ("Run job" answers 409 meanwhile). What is left then
   is looked up by the next run. Each lookup opens a new connection (the BCS limit is counted per pod); a 500 or a
@@ -698,10 +698,27 @@ API and writes an `aci` section onto the server. Every write of a server's `aci`
   Keep `aci_mac_cache`.
 - **Mapping.** `siteFabricMap` maps a site code to its ACI fabric (`bat-yam: Fabric-A`); a Dell server whose site is
   not in it is logged as an error and skipped. `excludeServers` (exact names or substrings) and `macFixups` (corrupted
-  MAC -> true MAC, hand-verified) are optional; `idracConcurrency` (16), `cachedServerConcurrency` (4, servers finished at once from the cache; change it in a running job with
-  `oc edit configmap <release>-aci-tuning`, picked up within a minute; Argo or `helm upgrade` resets it), `lookupIntervalSeconds` (36, the
+  MAC -> true MAC, hand-verified) are optional; `idracConcurrency` (16), `lookupIntervalSeconds` (36, the
   least gap between one account's lookups) and `macCacheDays` (90) are the other knobs.
   `resources` is merged over the defaults, so overriding one key keeps the memory limit.
+- **Live-editable knobs.** Eight values are rendered into ConfigMap `<release>-aci-tuning`, mounted at `/etc/aci-tuning`
+  (a directory, never a subPath), and the job re-reads them while it runs. Change one with
+  `oc edit configmap <release>-aci-tuning` (or `oc patch`); the kubelet syncs it within about a minute and the job logs
+  `aci.tuning_changed`. A bad value keeps the last good one (`aci.tuning_invalid`). A `helm upgrade` or an Argo sync resets
+  the ConfigMap to the values file, so with Argo self-heal on, change the values file too.
+
+  | Value (`aci.`) | Default | Range | What it sets |
+  |---|---|---|---|
+  | `cachedServerConcurrency` | 4 | 1-32 | servers finished at once from the cache |
+  | `interfaceConcurrency` | 4 | 1-16 | `interface_info` port reads at once |
+  | `rateLimitWaitsSeconds` | `[70, 300, 600]` | each 1-3600 | waits after a rate limit on every account (the last repeats) |
+  | `portErrorGraceSeconds` | 1800 | 0-86400 | port reads may run this long past the lookup budget |
+  | `writeAttempts` | 3 | 1-10 | write tries on a revision conflict |
+  | `credentialReloadSeconds` | 60 | 1-3600 | longest between credential re-reads while waiting |
+  | `maxBadLogins` | 3 | 1-10 | failed BCS logins before an account is dropped for the run |
+  | `bcsTimeoutSeconds` | 30 | 1-600 | per BCS request |
+
+  Not editable live: `idracConcurrency`, `lookupIntervalSeconds`, `lookupBudgetSeconds`, `macCacheDays` (set once at start).
 - **Cache.** A moved cable is picked up by itself (a new switch-port MAC). After leaves are renamed, renumbered or
   moved, use the Jobs page: "Run job" on `aci-map`, then "Run without cache" (the MAC cache is cleared). From a
   shell instead: `oc debug cronjob/<release>-aci-map -- python3 -m tools.collect_aci --purge-mac-cache`.
@@ -712,7 +729,7 @@ API and writes an `aci` section onto the server. Every write of a server's `aci`
   as files and re-read: edit the values, let Argo sync, and a running job picks them up within a minute or two. With
   `aci.existingSecret`, edit that Secret. A new or changed BCS user is logged in at once; a failure is an ERROR
   naming the user (`aci.bcs_login_rejected` / `aci.bcs_login_failed`). A rejected user is not retried until its password
-  changes; another failure is retried no sooner than 70 s later. A changed iDRAC login matters only while the job
+  changes; another failure is retried no sooner than the first rate-limit wait (70 s by default) later. A changed iDRAC login matters only while the job
   is still reading iDRACs (its first phase). Editing the chart-rendered Secret by hand may be reverted by Argo.
 - **Writes.** Each server is written as soon as it is resolved (fully cached ones first, 4 at once; then those with new
   MACs, those with a port error and the due re-checks, one at a time), so the UI fills during a long run and a killed

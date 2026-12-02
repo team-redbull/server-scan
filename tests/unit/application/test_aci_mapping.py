@@ -1343,12 +1343,24 @@ async def test_a_live_refresh_never_turns_an_unlearned_mac_into_ok() -> None:
     assert repo.docs[0]["aci"]["nics"][0]["status"] == AciNicStatus.MAC_NOT_LEARNED
 
 
-def test_the_cached_phase_width_is_asked_each_time_and_bounded() -> None:
-    widths = iter([1, 3])
-    service, *_ = _service(_Repo([]), _Reader({}))
-    service._cached_concurrency = lambda: next(widths)
-    assert [service._cached_limit(), service._cached_limit()] == [1, 3]
-    service._cached_concurrency = lambda: 999
-    assert service._cached_limit() == 32
-    service._cached_concurrency = lambda: 0
-    assert service._cached_limit() == 1
+async def test_the_interface_gate_follows_the_live_width() -> None:
+    from app.application.services.aci_mapping import _Gate
+
+    width = {"now": 1}
+    gate = _Gate(lambda: width["now"])
+    inside = 0
+    peak = 0
+
+    async def use() -> None:
+        nonlocal inside, peak
+        async with gate:
+            inside += 1
+            peak = max(peak, inside)
+            await asyncio.sleep(0.01)
+            inside -= 1
+
+    await asyncio.gather(*(use() for _ in range(6)))
+    assert peak == 1
+    width["now"] = 3
+    await asyncio.gather(*(use() for _ in range(6)))
+    assert peak == 3

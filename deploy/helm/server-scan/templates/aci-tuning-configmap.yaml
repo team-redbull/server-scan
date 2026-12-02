@@ -10,5 +10,7 @@ metadata:
     app.kubernetes.io/component: maintenance
     app.kubernetes.io/part-of: server-scan
 data:
-  INVENTORY_ACI_CACHED_SERVER_CONCURRENCY: {{ ternary $aci.cachedServerConcurrency 4 (hasKey $aci "cachedServerConcurrency") | quote }}
+  {{- range $name, $value := include "serverScan.aciTuning" . | fromJson }}
+  {{ $name }}: {{ $value | quote }}
+  {{- end }}
 {{- end }}

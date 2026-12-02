@@ -185,6 +185,12 @@ class Settings(BaseSettings):
     aci_idrac_verify_tls: bool = False
     aci_idrac_concurrency: int = Field(default=16, ge=1)
     aci_cached_server_concurrency: int = Field(default=4, ge=1)
+    aci_interface_concurrency: int = Field(default=4, ge=1)
+    aci_rate_limit_waits_seconds: str = "70,300,600"
+    aci_port_error_grace_seconds: float = Field(default=1800.0, ge=0)
+    aci_write_attempts: int = Field(default=3, ge=1)
+    aci_credential_reload_seconds: float = Field(default=60.0, ge=1)
+    aci_max_bad_logins: int = Field(default=3, ge=1)
     # A mounted ConfigMap directory, re-read mid-run (ADR-0073).
     aci_tuning_dir: str = ""
     aci_live_recheck_enabled: bool = False

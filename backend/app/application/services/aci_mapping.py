@@ -47,6 +47,7 @@ from app.domain.services.aci import (
 from app.domain.services.health.evaluate import HealthState
 from app.domain.services.search_tokens import build_search_tokens
 from app.errors import ConflictError
+from app.infrastructure.aci.tuning import MAX_CACHED_SERVER_CONCURRENCY, AciTuning
 from app.utils.timeutil import utcnow
 
 logger = structlog.get_logger(__name__)
@@ -54,13 +55,7 @@ logger = structlog.get_logger(__name__)
 ACI_ACTOR = Actor(type=ActorType.SYSTEM, id="aci")
 _DATETIME = TypeAdapter(datetime)
 _PROGRESS_EVERY = 25
-_RATE_LIMIT_WAITS = (70, 300, 600)
-_RELOAD_EVERY_SECONDS = 60
-_PORT_GRACE_SECONDS = 1800
 _ERROR_KINDS = frozenset({"site", "write", "redfish"})
-_MAX_ATTEMPTS = 3
-_INTERFACE_CONCURRENCY = 4
-MAX_CACHED_SERVER_CONCURRENCY = 32
 
 
 class AciRepository(Protocol):
@@ -163,7 +158,6 @@ class AciConfig:
         exclude (list[str]): Lowercased names or name substrings to leave out.
         mac_fixups (Mapping[str, str]): Corrupted MAC -> true MAC, normalized.
         idrac_concurrency (int): iDRACs read at once.
-        cached_server_concurrency (int): Servers answered from the cache finished at once.
         mac_max_age (timedelta): The longest a cached MAC resolution is trusted unverified.
         lookup_budget_seconds (float): Wall clock for rate-limited lookups and their waits.
         dry_run (bool): Read and resolve, but write nothing (the cache included).
@@ -173,7 +167,6 @@ class AciConfig:
     exclude: list[str] = field(default_factory=list)
     mac_fixups: Mapping[str, str] = field(default_factory=dict)
     idrac_concurrency: int = 16
-    cached_server_concurrency: int = 4
     mac_max_age: timedelta = timedelta(days=90)
     lookup_budget_seconds: float = 36000.0
     dry_run: bool = False
@@ -265,6 +258,38 @@ class _Target:
         return {nic.nic_fqdd for nic in self.original}
 
 
+class _Gate:
+    """A concurrency limit whose width is asked again on every entry, so it can change mid-run."""
+
+    def __init__(self, limit: Callable[[], int]) -> None:
+        """
+        Remember how to ask for the width.
+
+        Args:
+            limit (Callable[[], int]): The current width, at least 1.
+        """
+        self._limit = limit
+        self._active = 0
+        self._cond = asyncio.Condition()
+
+    async def __aenter__(self) -> None:
+        """Wait until fewer than the current width are inside, then enter."""
+        async with self._cond:
+            await self._cond.wait_for(lambda: self._active < max(1, self._limit()))
+            self._active += 1
+
+    async def __aexit__(self, *exc: object) -> None:
+        """
+        Leave and wake the waiters.
+
+        Args:
+            *exc (object): The exception, ignored.
+        """
+        async with self._cond:
+            self._active -= 1
+            self._cond.notify_all()
+
+
 @dataclass(slots=True)
 class _Run:
     """
@@ -282,7 +307,7 @@ class _Run:
         lookups_planned (int): How many never-seen MACs there were.
         lookups_done (int): How many have been handled.
         deferred (list[_Target]): Left unwritten until their errored ports' MACs are re-checked.
-        port_gate (asyncio.Semaphore): Bounds concurrent interface reads.
+        port_gate (_Gate): Bounds concurrent interface reads, at the live width.
     """
 
     summary: AciRunSummary
@@ -296,9 +321,7 @@ class _Run:
     lookups_planned: int = 0
     lookups_done: int = 0
     deferred: list[_Target] = field(default_factory=list)
-    port_gate: asyncio.Semaphore = field(
-        default_factory=lambda: asyncio.Semaphore(_INTERFACE_CONCURRENCY)
-    )
+    port_gate: _Gate = field(default_factory=lambda: _Gate(lambda: 4))
 
 
 def _name(doc: dict[str, Any]) -> str:
@@ -330,7 +353,7 @@ class AciMappingService:
         reload: Callable[[], Awaitable[bool | None]] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         health: HealthJudge | None = None,
-        cached_concurrency: Callable[[], int] | None = None,
+        tuning: AciTuning | None = None,
     ) -> None:
         """
         Wire the job's collaborators. No I/O happens here.
@@ -347,10 +370,9 @@ class AciMappingService:
                 True when it did; awaited before each server and lookup, and while waiting.
             sleep (Callable[[float], Awaitable[None]]): Sleep, a test seam.
             health (HealthJudge | None): When given, a written server's health is judged again.
-            cached_concurrency (Callable[[], int] | None): The current width of the cached-server
-                phase, asked before each server so it can change mid-run; defaults to the config.
+            tuning (AciTuning | None): The live-editable knobs; the built-in defaults when None.
         """
-        self._cached_concurrency = cached_concurrency
+        self._tuning = tuning or AciTuning()
         self._repo = repo
         self._cache = cache
         self._fabric = fabric
@@ -362,20 +384,6 @@ class AciMappingService:
         self._sleep = sleep
         self._health = health
         self._policies: list[HealthPolicy] | None = None
-
-    def _cached_limit(self) -> int:
-        """
-        How many cached servers may be finished at once right now.
-
-        Returns:
-            int: The live value, else the config's, at least 1 and at most the worker cap.
-        """
-        wanted = (
-            self._cached_concurrency()
-            if self._cached_concurrency
-            else self._config.cached_server_concurrency
-        )
-        return max(1, min(MAX_CACHED_SERVER_CONCURRENCY, wanted))
 
     async def _refresh(self) -> bool:
         """
@@ -401,7 +409,7 @@ class AciMappingService:
         """
         left = seconds
         while left > 0:
-            step = min(left, _RELOAD_EVERY_SECONDS)
+            step = min(left, self._tuning.credential_reload_seconds())
             await self._sleep(step)
             left -= step
             if await self._refresh():
@@ -433,7 +441,8 @@ class AciMappingService:
             answer = await (ask or self._fabric.leaf_port)(fabric, mac, deadline)
             if not answer.rate_limited:
                 return answer
-            seconds = _RATE_LIMIT_WAITS[min(waits, len(_RATE_LIMIT_WAITS) - 1)]
+            schedule = self._tuning.rate_limit_waits()
+            seconds = schedule[min(waits, len(schedule) - 1)]
             left = deadline - self._clock()
             if left <= seconds:
                 return answer
@@ -771,7 +780,7 @@ class AciMappingService:
             return InterfaceInfo(InterfaceKind.ERROR, {}, f"no node id in leaf name {leaf!r}")
         async with run.port_gate:
             # Ports are not rate-limited: waits may spend the whole budget, so allow a little more.
-            not_after = run.deadline + _PORT_GRACE_SECONDS
+            not_after = run.deadline + self._tuning.port_error_grace_seconds()
             if self._clock() >= not_after:
                 return InterfaceInfo(InterfaceKind.FAILED, {}, "lookup budget spent")
             info = await self._fabric.interface_info(fabric, dn, interface_arg(port), not_after)
@@ -928,7 +937,7 @@ class AciMappingService:
                 self._error(summary, "write", name, "the server was deleted during the run")
                 return
             stored, revision = fresh.aci, fresh.revision
-        for _ in range(_MAX_ATTEMPTS):
+        for _ in range(self._tuning.write_attempts()):
             new = self._build(target, stored, macs, interfaces)
             if content_view(stored) == content_view(new):
                 self._count(target, "unchanged", summary)
@@ -1065,6 +1074,7 @@ class AciMappingService:
         }
         summary = AciRunSummary()
         run = _Run(summary=summary, deadline=self._clock() + timeout_seconds)
+        run.port_gate = _Gate(self._tuning.interface_concurrency)
         try:
             async with asyncio.timeout(timeout_seconds):
                 target = await self._read_live(doc, run)
@@ -1167,6 +1177,7 @@ class AciMappingService:
         started = self._clock()
         summary = AciRunSummary()
         run = _Run(summary=summary, deadline=started + self._config.lookup_budget_seconds)
+        run.port_gate = _Gate(self._tuning.interface_concurrency)
         docs = await self._repo.aci_targets()
         summary.servers = len(docs)
         logger.info(
@@ -1220,7 +1231,7 @@ class AciMappingService:
 
         async def worker(index: int) -> None:
             while queue:
-                if index >= self._cached_limit():
+                if index >= self._tuning.cached_server_concurrency():
                     await asyncio.sleep(1)
                     continue
                 await self._finish(queue.popleft(), run, phase, recheck=False)
