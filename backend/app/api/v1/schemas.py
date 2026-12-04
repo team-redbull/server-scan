@@ -84,6 +84,7 @@ class ServerSummary(BaseModel):
     id: str
     name: str
     vendor: Vendor
+    server_type: ServerType
     model: str | None
     site_id: str | None
     manager_id: str | None
@@ -93,6 +94,7 @@ class ServerSummary(BaseModel):
     maintenance: Maintenance
     # Whole sub-model: a row also shows the cluster holding it.
     openshift: OpenShiftLifecycle
+    vm_host: VmHost | None = None  # the stored names only, never the resolved host (ADR-0059)
     connectivity: ConnectivitySummary
     last_seen_at: datetime | None
     stale: bool
@@ -119,6 +121,7 @@ class ServerSummary(BaseModel):
             id=server.id,
             name=server.name,
             vendor=server.identity.vendor,
+            server_type=server_type_of(server.identity.vendor),
             model=server.model,
             site_id=server.site_id,
             manager_id=server.manager_id,
@@ -127,6 +130,7 @@ class ServerSummary(BaseModel):
             health=server.health,
             maintenance=server.maintenance,
             openshift=server.openshift,
+            vm_host=server.vm_host,
             connectivity=ConnectivitySummary(facts=server.connectivity.facts),
             last_seen_at=server.last_seen_at,
             stale=is_stale(server, stale_before),

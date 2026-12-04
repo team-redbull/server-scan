@@ -1729,9 +1729,10 @@ firmware serial/UUID. `app.infrastructure.providers.kubevirt` keeps the Redfish 
   required); the first run on that image, or the fake seeder, deletes the old shared `mgr_kubevirt`.
 - **Where a VM runs** (ADR-0059): the fork's `Oem.KubeVirt.NodeName`, cleaned with `clean_hostname`, and
   `INVENTORY_KUBEVIRT_CLUSTER_NAME` are stored as `Server.vm_host` (names only; `node_name` is `None` when
-  stopped, carried forward when a running VM names none). `GET /servers/{id}/vm-host` resolves the node to its
-  bare-metal server when read: the `nodes-status` membership first, then the server name; never cached, never
-  copied onto the VM. `host-model`/`host-passthrough` are CPU modes, stored as no model.
+  stopped, carried forward when a running VM names none), returned by the detail and the `GET /servers` items.
+  `GET /servers/{id}/vm-host` resolves the node to its bare-metal server when read: the `nodes-status`
+  membership first, then the server name; never cached, never copied onto the VM. `host-model`/`host-passthrough`
+  are CPU modes, stored as no model.
 
 Decision and consequences: `docs/adr/0058`, `docs/adr/0059`. Verified facts from the live pass: `docs/kubevirt-collectors.md`.
 

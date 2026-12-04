@@ -19,7 +19,7 @@ from app.domain.models.classification import Classification
 from app.domain.models.health import Health, HealthReason
 from app.domain.models.maintenance import Maintenance
 from app.domain.models.network import BmcInfo, NetworkInfo, NetworkInterface
-from app.domain.models.server import Identity, Server
+from app.domain.models.server import Identity, Server, VmHost
 from app.domain.services.normalize import normalize_text
 from app.domain.services.search_tokens import build_search_tokens
 from app.infrastructure.mongodb.client import MongoClientHolder
@@ -110,6 +110,7 @@ async def test_list_returns_expected_items(
         "id",
         "name",
         "vendor",
+        "server_type",
         "model",
         "site_id",
         "manager_id",
@@ -118,6 +119,7 @@ async def test_list_returns_expected_items(
         "health",
         "maintenance",
         "openshift",
+        "vm_host",
         "connectivity",
         "last_seen_at",
         "stale",
@@ -355,6 +357,24 @@ async def test_server_type_is_vm_for_kubevirt_and_physical_otherwise(
     assert rows[physical.id]["server_type"] == "physical"
     assert vm_detail["server_type"] == "vm"
     assert physical_detail["server_type"] == "physical"
+
+
+async def test_list_items_carry_server_type_and_vm_host(
+    app_context: tuple[AsyncClient, MongoServerRepository],
+) -> None:
+    client, repo = app_context
+    vm = _make_server(1, vendor=Vendor.KUBEVIRT)
+    vm.vm_host = VmHost(cluster_name="ocp4-kv01", node_name="worker-3")
+    physical = _make_server(2)
+    await repo.upsert(vm)
+    await repo.upsert(physical)
+
+    items = {i["id"]: i for i in (await client.get("/api/v1/servers")).json()["items"]}
+
+    assert items[vm.id]["server_type"] == "vm"
+    assert items[vm.id]["vm_host"] == {"cluster_name": "ocp4-kv01", "node_name": "worker-3"}
+    assert items[physical.id]["server_type"] == "physical"
+    assert items[physical.id]["vm_host"] is None
 
 
 async def test_get_detail_derives_cisco_eno_names(

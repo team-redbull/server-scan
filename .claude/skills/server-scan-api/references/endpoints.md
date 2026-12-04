@@ -25,12 +25,13 @@ mutations need the admin token. Maintained by hand against the app's OpenAPI sch
 ACI leaf names (`leaf-625`, `625`) and switch-port MACs; (minimum length enforced:
 `SEARCH_QUERY_TOO_SHORT`). Response: `{items: [ServerSummary], page: {next_cursor, has_more, page_size, count, count_capped}}`.
 
-`ServerSummary`: `id, name, vendor, model, site_id, manager_id, source_provider,
+`ServerSummary`: `id, name, vendor, server_type (physical|vm; vm = a KubeVirt VM), model, site_id, manager_id, source_provider,
 classification{installation_type, matched_rule_name, matched_pattern, matched_field},
 health{overall, memory, storage, raid, network, connectivity, power, gpu, bmc, name, profile, reasons[], active_policy_keys[]},
 maintenance{enabled, reason, created_by, created_at, expected_end},
 openshift{lifecycle_state, cluster_name, mce_name, last_reported_at, reported_name, previous_reporter,
 claim_changed_at, contested_with},
+vm_host{cluster_name, node_name} (a KubeVirt VM's stored names, as on the detail; null otherwise),
 connectivity, last_seen_at, stale, reachable, unreachable_since, unreachable_reason, unreachable_detail, updated_at`. `updated_at` and `revision` move only when a server's content
 changes, not on every collector run; `last_seen_at` is the per-run "confirmed" stamp. `unreachable_reason` is one of `network_unreachable`,
 `auth_rejected`, `tls_error`, `timeout`, `protocol_error`, `not_an_idrac`, `collection_error` (the manager listed the server but its record could not be processed);

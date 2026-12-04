@@ -78,3 +78,10 @@ server, and the hostname is `name_normalized`, or `openshift.reported_name` when
 Point 2's "optional" no longer holds: `INVENTORY_KUBEVIRT_CLUSTER_NAME` is also the KubeVirt manager's identity
 (`mgr_kubevirt_<slug>`), so a blank one makes `KUBEVIRT` "not configured" (exit 2), and the chart `required`s it.
 It must still be the string that cluster's `nodes-status` release uses.
+
+## Update (2026-12-04): the list item carries the names
+
+`GET /servers` items (`ServerSummary`) now carry `vm_host` and `server_type`, as `ServerDetail` does. A caller
+that lists one KubeVirt cluster's VMs (`manager_id=mgr_kubevirt_<slug>`) can then show each VM's node without a
+detail call per VM. Only the stored names are added: `GET /servers/{id}/vm-host` is still the one place the node
+is resolved to its server, and `/servers/rows` is unchanged (point 5).
