@@ -359,6 +359,10 @@ never imported by name. Do not act on that section without reading it.
 types section would need a config file to silence, and 0 unused dependencies
 means there is nothing here to protect.
 
+**Update 2026-12-05: now a CI gate** (`npm run knip`, CI's frontend job and `/gate`). `frontend/knip.jsonc`
+ignores a type used only in its own module, which silences that section; the dead exports above were still
+there three months later (27 findings), so the leftovers were deleted and the gate keeps them from returning.
+
 ---
 
 ## Frontend bundle size

@@ -180,7 +180,7 @@ export function filterRows(
 }
 
 /** Longest regex body the search box accepts, same cap as the API's search. */
-export const MAX_REGEX_LENGTH = 64;
+const MAX_REGEX_LENGTH = 64;
 
 export interface SearchMatcher {
   /** True when the row matches; every row matches while `error` is set. */

@@ -222,7 +222,7 @@ const KIND_TINT: Record<ActorKind, string> = {
 };
 
 /** An actor's label with its user / token / system chip. */
-export function ActorCell({ actor }: { actor: AuditEventResponse["actor"] }) {
+function ActorCell({ actor }: { actor: AuditEventResponse["actor"] }) {
   const { label, kind } = actorLabel(actor);
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">

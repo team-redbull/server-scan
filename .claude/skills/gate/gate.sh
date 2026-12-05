@@ -111,6 +111,7 @@ fi
 if [ "$want_frontend" = 1 ]; then
   step "npm audit" sh -c 'cd frontend && npm audit --omit=dev'
   step "npm run lint" sh -c 'cd frontend && npm run lint'
+  step "knip" sh -c 'cd frontend && npm run knip'
   step "npm run typecheck" sh -c 'cd frontend && npm run typecheck'
   step "vitest" sh -c 'cd frontend && npm run test -- --run'
   step "npm run build" sh -c 'cd frontend && npm run build'

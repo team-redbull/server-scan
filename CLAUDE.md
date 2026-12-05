@@ -81,7 +81,7 @@ Explicit user instructions; violating one is a real mistake, not style.
    shipped a commit that failed CI on formatting alone):
    `uv run ruff check . && uv run ruff format --check . && uv run ty check backend/app tools tests`
    plus `uv run python scripts/check_comment_density.py`; for frontend changes
-   add `cd frontend && npm run lint && npm run typecheck && npm run build`.
+   add `cd frontend && npm run lint && npm run knip && npm run typecheck && npm run build`.
    If `ruff format --check` fails, run `uv run ruff format .` — do not
    hand-fix. **CI also audits dependencies** (`uv run --with pip-audit
    pip-audit --skip-editable`, `deptry`, `npm audit --omit=dev` in `frontend/`) and fails
@@ -455,7 +455,7 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check backend/a
 uv run python scripts/check_comment_density.py    # convention 8
 uv run lint-imports                                # layering contracts
 
-cd frontend && npm run lint && npm run typecheck && npm run test -- --run && npm run build
+cd frontend && npm run lint && npm run knip && npm run typecheck && npm run test -- --run && npm run build
 npm run test:e2e                                    # needs backend + dev server; seed epoch 0 then `--epoch 1` (events specs)
 ```
 

@@ -313,6 +313,11 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # Unused files, exports and dependencies (`knip.jsonc`). Pinned exactly in
+      # package.json: a knip bump can move findings with no change here.
+      - name: Unused code (knip)
+        run: npm run knip
+
       - name: Type check
         run: npm run typecheck
 

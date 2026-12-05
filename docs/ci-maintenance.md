@@ -6,9 +6,11 @@ itself; Dependabot was removed deliberately (ADR-0013).
 1. **Pins:** compare each `uses:` line's `# vX.Y.Z` to the latest release, and
    verify the new tag resolves first (`github-tag-action` has no `v6`;
    `setup-uv` has no `v8`/`v9`/`v10`).
-2. **Vulnerable / unused:** `/gate` runs `pip-audit`, `deptry`, `npm audit --omit=dev`;
+2. **Vulnerable / unused:** `/gate` runs `pip-audit`, `deptry`, `npm audit --omit=dev`
+   and `knip` (frontend files, exports and dependencies nothing uses);
    check whether a vulnerable package is actually reached before bumping (the
-   `python-multipart` fix was deletion, not an upgrade).
+   `python-multipart` fix was deletion, not an upgrade). knip is pinned exactly
+   (`6.45.1`, `frontend/package.json`) like ty: a bump can move its findings.
 3. **Runtime deprecations:** actions declare a Node version (`using: node20`);
    GitHub removes old ones (that forced the tagging-action replacement, ADR-0010).
 4. **Base image:** `Containerfile` pins `ubi9/ubi-minimal` to a minor (9.8);

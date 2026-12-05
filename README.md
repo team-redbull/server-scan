@@ -199,7 +199,7 @@ air gap: [`docs/air-gap.md`](docs/air-gap.md).
 ```bash
 uv run pytest                                              # backend tests
 uv run ruff check . && uv run ruff format --check . && uv run ty check backend/app tools tests
-cd frontend && npm run lint && npm run typecheck && npm run test -- --run && npm run build
+cd frontend && npm run lint && npm run knip && npm run typecheck && npm run test -- --run && npm run build
 ```
 
 `/gate` in Claude Code runs the whole CI gate locally. Project conventions, traps and

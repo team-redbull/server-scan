@@ -175,7 +175,7 @@ Loaded only when a `frontend/` file is open.
   inventory's Health filter list must stay in step with the enum.
 - **A new health category** touches `evaluate.CATEGORIES`, `Health`,
   `health_from_state` *and* the frontend's `HealthSummary`/`OverviewTab`
-  — `POLICY_CATEGORIES` listing `gpu` while the rollup skipped it is how
+  — the frontend's `POLICY_CATEGORIES` (deleted 2026-12-05, nothing read it) listing `gpu` while the rollup skipped it is how
   a failed GPU read HEALTHY overall until 2026-09-13. Current set: memory,
   storage, `raid` (2026-10-13), network, connectivity, power, gpu, `bmc` (added 2026-10-01), `name` (2026-11-05, ADR-0057: capacity-vs-name and BMC-vs-name site; `name.has_data` is false with nothing to compare, and the row is hidden while Unknown);
   `cpu` was removed then. The Overview breakdown shows Connectivity only for the fabric collectors
@@ -223,8 +223,10 @@ Loaded only when a `frontend/` file is open.
   file-exists test lists them) and must not quote counts or intervals a diagram owns. **The tab bar is a full tab pattern**: one Tab stop (roving `tabIndex`), arrow keys/Home/End move and wrap, and `#architecture-panel` is the `tabpanel` labelled by the active tab; keep that when adding a tab. `docs/architecture.md`, "Architecture diagrams" has
   the full contract.
 - The gate for any frontend change is
-  `cd frontend && npm run lint && npm run typecheck && npm run test -- --run && npm run build`
-  (`/gate --frontend`); E2E (`npm run test:e2e`; seed `--epoch 0` then `--epoch 1` so health-change events exist) needs the backend and dev
+  `cd frontend && npm run lint && npm run knip && npm run typecheck && npm run test -- --run && npm run build`
+  (`/gate --frontend`). knip (2026-12-05, `knip.jsonc`) fails on an unused file, export or dependency: delete it, or
+  un-export a symbol only its own module uses; a file run by hand rather than imported goes in `scripts/*.mjs` (its
+  `entry`). E2E (`npm run test:e2e`; seed `--epoch 0` then `--epoch 1` so health-change events exist) needs the backend and dev
   server running.
 - **Every count on a Sites card is a link into the inventory** (critical, major, warning, unknown,
   maintenance, installed, available; `CountLink`, a `role="link"` span because anchors cannot nest).
