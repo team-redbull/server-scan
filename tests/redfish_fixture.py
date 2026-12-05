@@ -224,15 +224,6 @@ class RedfishFixture:
         """Stop the fixture."""
         self.stop()
 
-    def paths_served(self) -> list[str]:
-        """
-        Every path requested so far.
-
-        Returns:
-            list[str]: Request paths in order.
-        """
-        return [path for _, path in self.requests]
-
 
 def minimal_service(**overrides: Any) -> dict[str, Any]:
     """

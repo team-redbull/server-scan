@@ -196,7 +196,7 @@ async def test_get_one_escapes_the_moid_hint_in_its_filter() -> None:
             """
             seen.append(kwargs.get("filter_expr"))
             return
-            yield {}
+            yield {}  # noqa: V201
 
     from app.domain.ports.provider import ServerIdentity
 

@@ -1,0 +1,7 @@
+{
+  "$schema": "./node_modules/knip/schema-jsonc.json",
+  // Run by hand with `node` (bench-inventory.mjs, ADR-0033), so nothing imports them.
+  "entry": ["scripts/*.mjs"],
+  // An API mirror's interface nested in another one in the same module is used, not dead.
+  "ignoreExportsUsedInFile": { "interface": true, "type": true }
+}

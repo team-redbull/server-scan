@@ -66,7 +66,6 @@ class Settings(BaseSettings):
     redis_connect_timeout_seconds: float = 2.0
     redis_socket_timeout_seconds: float = 2.0
     redis_max_connections: int = 50
-    cache_default_ttl_seconds: int = 300
 
     default_page_size: int = 50
     max_page_size: int = 200

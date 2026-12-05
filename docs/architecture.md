@@ -408,7 +408,8 @@ documents. `--epoch auto` is `floor(unix_time / 21600) % 8`.
   correctness — verified with an integration test that points at an
   unreachable Redis and confirms `GET /servers` still serves correctly
   from MongoDB.
-- **TTLs are per resource shape**, not one `cache_default_ttl_seconds`:
+- **TTLs are per resource shape**, never one global default (the
+  `INVENTORY_CACHE_DEFAULT_TTL_SECONDS` setting nothing read was deleted 2026-12-05):
   a server detail document is 60s (low churn, per document), a list page
   15s (any write to any server in the result set stales it, and it is
   cheap to recompute), and the whole-fleet `/servers/rows` body 15s for

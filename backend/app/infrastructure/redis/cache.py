@@ -30,7 +30,7 @@ from app.observability.metrics import cache_operations_total
 
 logger = structlog.get_logger(__name__)
 
-# Per resource shape, not `cache_default_ttl_seconds` (docs/architecture.md, "caching").
+# Per resource shape, never one global default (docs/architecture.md, "caching").
 SERVER_DETAIL_TTL_SECONDS = 60
 LIST_PAGE_TTL_SECONDS = 15
 

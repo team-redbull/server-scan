@@ -72,15 +72,6 @@ class Condition(BaseModel):
             raise ValueError("any_of must be non-empty")
         return self
 
-    def is_leaf(self) -> bool:
-        """
-        Whether this node is a metric leaf rather than a composite node.
-
-        Returns:
-            bool: `True` if `metric` is set.
-        """
-        return self.metric is not None
-
 
 def _depth(condition: Condition) -> int:
     if condition.all_of is not None:

@@ -359,7 +359,6 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._run_budget
         collected = 0
-        hosts_done = 0
         budget_expired = False
         try:
             # `as_completed(timeout=)` plus the deadline check, never
@@ -370,7 +369,6 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
                 except TimeoutError:
                     budget_expired = True
                     break
-                hosts_done += 1
                 for provider_server in batch:
                     if loop.time() >= deadline:
                         budget_expired = True

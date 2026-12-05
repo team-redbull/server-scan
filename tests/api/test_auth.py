@@ -118,17 +118,6 @@ async def disabled_client() -> AsyncIterator[AsyncClient]:
         yield client
 
 
-@pytest.fixture(params=[Role.ADMIN])
-async def enabled_client(request: pytest.FixtureRequest) -> AsyncIterator[AsyncClient]:
-    """`auth_enabled=True`, login always resolving to `request.param`."""
-    app = _auth_enabled_app(request.param)
-    async with (
-        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
-        app.router.lifespan_context(app),
-    ):
-        yield client
-
-
 class TestDevBypass:
     async def test_me_is_auto_admin_with_no_login_page(self, disabled_client: AsyncClient) -> None:
         resp = await disabled_client.get("/api/v1/auth/me")
