@@ -22,3 +22,6 @@ itself; Dependabot was removed deliberately (ADR-0013).
    `ubuntu-latest` runners got that kernel on 2026-10-29. The two jobs with a Mongo service (`test`, `e2e`) run on
    `ubuntu-22.04`; `GLIBC_TUNABLES=glibc.pthread.rseq=0` did not bypass the check. Move back to `ubuntu-latest`
    once the pinned `mongo:8` ships the fix.
+7. **vulture:** pinned exactly (`vulture==2.16`, `pyproject.toml`) like ty: a bump can move
+   its findings. A new finding a framework reaches goes in `scripts/vulture_whitelist.py`;
+   the whitelist's "unconfirmed" group is worth a look on each pass (delete what is still dead).

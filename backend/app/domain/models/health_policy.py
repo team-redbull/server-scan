@@ -23,11 +23,6 @@ from app.domain.enums import HealthSeverity
 from app.domain.models.classification_rule import PRIORITY_BANDS
 from app.domain.services.health.conditions import Condition
 
-# A policy in SUPPRESS mode contributes no evaluation even if its
-# condition would match — this is how a scope disables an inherited
-# default without needing to also override its condition/severity.
-PolicyMode = str  # "EVALUATE" | "SUPPRESS"
-
 
 class PolicyScope(BaseModel):
     """The site/vendor/manager-type dimensions a health policy is scoped to."""
@@ -112,7 +107,7 @@ class HealthPolicy(BaseModel):
     system: bool = False
 
     policy_key: str
-    mode: str = "EVALUATE"  # EVALUATE | SUPPRESS
+    mode: str = "EVALUATE"  # EVALUATE | SUPPRESS (contributes nothing, recorded; ADR-0005)
     category: (
         str  # memory | storage | raid | network | connectivity | power | gpu | bmc | name | profile
     )

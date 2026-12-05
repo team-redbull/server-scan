@@ -198,6 +198,7 @@ air gap: [`docs/air-gap.md`](docs/air-gap.md).
 
 ```bash
 uv run pytest                                              # backend tests
+uv run vulture                                             # dead code, gated in CI
 uv run ruff check . && uv run ruff format --check . && uv run ty check backend/app tools tests
 cd frontend && npm run lint && npm run knip && npm run typecheck && npm run test -- --run && npm run build
 ```

@@ -52,6 +52,7 @@ if [ "$want_backend" = 1 ]; then
   step "ty" uv run ty check backend/app tools tests
   step "comment density" uv run python scripts/check_comment_density.py
   step "import-linter" uv run lint-imports
+  step "vulture" uv run vulture
   # CI's `lint` job also audits dependencies. These need the network and fail
   # on an advisory published AFTER your last green run, with no code change.
   step "pip-audit" uv run --with pip-audit pip-audit --skip-editable

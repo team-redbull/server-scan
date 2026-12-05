@@ -79,7 +79,7 @@ Explicit user instructions; violating one is a real mistake, not style.
 7. **Run the full local gate on every touched file before calling work done**
    (CI runs these as separate steps; skipping `ruff format --check` once
    shipped a commit that failed CI on formatting alone):
-   `uv run ruff check . && uv run ruff format --check . && uv run ty check backend/app tools tests`
+   `uv run ruff check . && uv run ruff format --check . && uv run ty check backend/app tools tests && uv run vulture`
    plus `uv run python scripts/check_comment_density.py`; for frontend changes
    add `cd frontend && npm run lint && npm run knip && npm run typecheck && npm run build`.
    If `ruff format --check` fails, run `uv run ruff format .` — do not
@@ -428,6 +428,10 @@ long form of each entry is in the 2026-09-13 archive.
 - **MongoDB is the sole source of truth; Redis is cache-aside** and every read
   degrades to Mongo. Every `datetime` is stored as an ISO string — compare
   against strings, never a `datetime` (ADR-0006, bit twice).
+- **vulture gates dead code** (2026-12-05; CI's `lint` job, `/gate`, `[tool.vulture]`; `tests` is
+  scanned too, so a test's use counts): delete what it reports. A name only a framework or a
+  `getattr` reads (a response or stored field, a setting looked up by name) goes in its group in
+  `scripts/vulture_whitelist.py`; its last group, "unconfirmed", is the owner's to settle.
 - `requirements.txt`/`pylock.toml` are generated exports for the air-gapped
   mirror — regenerate both after any `pyproject.toml` dependency change
   (`docs/air-gap.md`).
@@ -454,6 +458,7 @@ uv run pytest -q                                   # backend: unit + integration
 uv run ruff check . && uv run ruff format --check . && uv run ty check backend/app tools tests
 uv run python scripts/check_comment_density.py    # convention 8
 uv run lint-imports                                # layering contracts
+uv run vulture                                     # dead code ([tool.vulture])
 
 cd frontend && npm run lint && npm run knip && npm run typecheck && npm run test -- --run && npm run build
 npm run test:e2e                                    # needs backend + dev server; seed epoch 0 then `--epoch 1` (events specs)
