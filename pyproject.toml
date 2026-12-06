@@ -100,6 +100,9 @@ dev = [
     # not because it's beta like `ty`, just for the same reproducibility
     # reason ADR-0013 gives for the CI action SHAs.
     "import-linter==2.15",
+    # The dead-code gate (`[tool.vulture]` below). Exact, like ty: a release can move
+    # what it reports with no change here.
+    "vulture==2.16",
 ]
 
 [tool.uv]
@@ -237,6 +240,9 @@ ignore = [
     # D212 here is what actually makes the gate match the house style.
     "D212",
 ]
+# vulture's own codes (`# noqa: V201` on an empty generator's `return; yield`), so RUF100
+# does not report them as unknown.
+external = ["V"]
 
 [tool.ruff.lint.pydocstyle]
 # Selects the "Args:"/"Returns:"/"Raises:"/"Yields:" section style
@@ -278,6 +284,8 @@ suppress-none-returning = false
 # include a `tests/` number), so this is a deliberate scope boundary,
 # not an oversight the next sweep should "fix" by deleting this line.
 "tests/**" = ["S101", "S105", "S106", "S311", "D"]
+# B018: a bare `_.name` line is how a vulture whitelist marks a name used.
+"scripts/vulture_whitelist.py" = ["B018"]
 
 [tool.ty.environment]
 # The floor of `requires-python`, not the CI/production interpreter (3.13).
@@ -325,6 +333,30 @@ missing-type-argument = "ignore"
 # Off: PEP 698 `@override` is a convention this repo has not adopted. It is
 # a style question, not a correctness one, and adopting it is its own change.
 missing-override-decorator = "ignore"
+
+[tool.vulture]
+# The dead-code gate (CI's lint job, `/gate`): `uv run vulture`, default confidence (60).
+# `tests` is scanned too, so a name only a test uses counts as used and an unused test
+# helper is reported. A name it cannot see used goes in `scripts/vulture_whitelist.py`.
+paths = ["backend/app", "tools", "scripts", "tests"]
+# Called by the framework they register with, never by name.
+ignore_decorators = [
+    "@router.*",  # FastAPI routes
+    "@app.*",  # main.py's docs routes and middleware, exception_handlers.py's handlers
+    "@mcp.tool",  # tools/mcp_server
+    "@field_validator",
+    "@model_validator",
+    "@pytest.fixture",  # pytest calls them; an autouse one is named nowhere
+]
+# Read by a library by name.
+ignore_names = [
+    "model_config",  # pydantic
+    "pytestmark",  # pytest
+    "do_*",  # http.server, the test fixtures' request handlers
+    "log_message",
+    "protocol_version",
+    "exc_type",  # the `__exit__`/`__aexit__` signature
+]
 
 [tool.importlinter]
 root_packages = ["app"]

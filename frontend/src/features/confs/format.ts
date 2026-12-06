@@ -59,7 +59,7 @@ export function totalStorageTb(conf: Conf): number {
 }
 
 /** The text a conf is searched by: ids, component models and disk types. */
-export function searchText(conf: Conf): string {
+function searchText(conf: Conf): string {
   return [
     conf.conf_id,
     conf.part_number ?? "",

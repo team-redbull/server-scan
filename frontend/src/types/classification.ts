@@ -31,54 +31,16 @@ export type RuleSource =
   | "GLOBAL_CUSTOM"
   | "SYSTEM_DEFAULT";
 
-/** `SYSTEM_DEFAULT` is seeded only, never created through the API. */
-export const RULE_SOURCES: RuleSource[] = [
-  "SITE_CUSTOM",
-  "MANAGER_CUSTOM",
-  "VENDOR_CUSTOM",
-  "GLOBAL_CUSTOM",
-  "SYSTEM_DEFAULT",
-];
-
-export const RULE_SOURCES_FOR_CREATE: RuleSource[] = [
-  "SITE_CUSTOM",
-  "MANAGER_CUSTOM",
-  "VENDOR_CUSTOM",
-  "GLOBAL_CUSTOM",
-];
-
-/** Mirrors `app.domain.models.classification_rule.PRIORITY_BANDS`; the
- * server validates, this is a hint. */
-export const PRIORITY_BANDS: Record<RuleSource, { low: number; high: number }> = {
-  SITE_CUSTOM: { low: 500, high: 599 },
-  MANAGER_CUSTOM: { low: 400, high: 499 },
-  VENDOR_CUSTOM: { low: 300, high: 399 },
-  GLOBAL_CUSTOM: { low: 200, high: 299 },
-  SYSTEM_DEFAULT: { low: 100, high: 199 },
-};
-
-/** Mirrors `app.domain.models.classification_rule.CLASSIFIABLE_FIELDS`. */
-export const CLASSIFIABLE_FIELDS = ["name", "hostname", "serial", "model", "site_id"] as const;
-export type ClassifiableField = (typeof CLASSIFIABLE_FIELDS)[number];
-
 export interface RuleScope {
   vendor: Vendor | null;
   manager_type: ManagerType | null;
   site_id: string | null;
 }
 
-export function emptyRuleScope(): RuleScope {
-  return { vendor: null, manager_type: null, site_id: null };
-}
-
 export interface RuleFlags {
   ignore_case: boolean;
   multiline: boolean;
   dotall: boolean;
-}
-
-export function defaultRuleFlags(): RuleFlags {
-  return { ignore_case: true, multiline: false, dotall: false };
 }
 
 export interface RuleStats {

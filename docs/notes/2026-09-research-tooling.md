@@ -248,6 +248,14 @@ mirror image of this on the frontend, independently — see below.
 **Verdict: local command, not a gate.** Run it after a removal-shaped refactor,
 which is precisely when it pays. `uv run --with vulture vulture backend/app tools tests`.
 
+**Update 2026-12-05: now a CI gate** (`uv run vulture`, CI's `lint` job and `/gate`; `vulture==2.16`
+pinned in the dev group). The noise above is configured away rather than listed:
+`[tool.vulture]`'s `ignore_decorators` cover the routes, handlers, MCP tools, validators and
+fixtures, and `scripts/vulture_whitelist.py` names the response, stored and settings fields.
+Of 296 findings over `backend/app tools scripts tests`, the dead ones were deleted (`evaluate_server`,
+`Condition.is_leaf`, `PolicyMode`, `cache_default_ttl_seconds`, a Redfish counter nothing read, and in
+`tests/` a fixture nothing requested, a helper and a counter); seven are whitelisted as unconfirmed.
+
 ---
 
 ## `radon` / `xenon` vs ruff `C901`
@@ -358,6 +366,10 @@ never imported by name. Do not act on that section without reading it.
 **Verdict: local command.** `npx knip` after any page removal. Not a gate: the
 types section would need a config file to silence, and 0 unused dependencies
 means there is nothing here to protect.
+
+**Update 2026-12-05: now a CI gate** (`npm run knip`, CI's frontend job and `/gate`). `frontend/knip.jsonc`
+ignores a type used only in its own module, which silences that section; the dead exports above were still
+there three months later (27 findings), so the leftovers were deleted and the gate keeps them from returning.
 
 ---
 

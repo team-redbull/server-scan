@@ -1,6 +1,6 @@
 ---
 name: gate
-description: Run the full local CI gate (ruff, ty, comment density, import-linter, pip-audit, deptry, npm audit, helm lint/template, frontend lint/typecheck/vitest/build) before calling work done or pushing. CLAUDE.md convention 7.
+description: Run the full local CI gate (ruff, ty, comment density, import-linter, vulture, pip-audit, deptry, npm audit, helm lint/template, frontend lint/knip/typecheck/vitest/build) before calling work done or pushing. CLAUDE.md convention 7.
 disable-model-invocation: true
 ---
 

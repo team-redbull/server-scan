@@ -27,10 +27,6 @@ export const queryKeys = {
     lists: () => [...queryKeys.healthPolicies.all, "list"] as const,
     list: (params: HealthPolicyListParams) => [...queryKeys.healthPolicies.lists(), params] as const,
   },
-  healthMetrics: {
-    all: ["healthMetrics"] as const,
-    list: () => [...queryKeys.healthMetrics.all, "list"] as const,
-  },
   skill: {
     all: ["skill"] as const,
   },

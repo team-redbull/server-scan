@@ -95,6 +95,14 @@ jobs:
       - name: import-linter
         run: uv run lint-imports
 
+      # Unused code: functions, classes, variables, imports, unreachable code
+      # (`[tool.vulture]` in pyproject.toml). A pinned dev dependency like ty, so
+      # the version run here is the one uv.lock names. A name it cannot see used
+      # (a response field, a setting read by `getattr`) goes in
+      # `scripts/vulture_whitelist.py`; dead code gets deleted.
+      - name: vulture
+        run: uv run vulture
+
       # Not a dev dependency, deliberately: `pip-audit` itself is never
       # part of the image, so `--with` installs it into a throwaway venv
       # for this one step rather than adding a permanent line to
@@ -312,6 +320,11 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      # Unused files, exports and dependencies (`knip.jsonc`). Pinned exactly in
+      # package.json: a knip bump can move findings with no change here.
+      - name: Unused code (knip)
+        run: npm run knip
 
       - name: Type check
         run: npm run typecheck

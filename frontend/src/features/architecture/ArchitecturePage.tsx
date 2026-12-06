@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router";
 import { DIAGRAMS } from "@/features/architecture/diagrams";
 import { HowItWorks } from "@/features/architecture/HowItWorks";
 
-export const HOW_IT_WORKS_SLUG = "how-it-works";
+const HOW_IT_WORKS_SLUG = "how-it-works";
 const DEFAULT_SLUG = HOW_IT_WORKS_SLUG;
 
 const PANEL_ID = "architecture-panel";

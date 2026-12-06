@@ -9,32 +9,6 @@ export interface Actor {
   display: string | null;
 }
 
-/** A UI-side subset: `event_type` on the wire is a free string with more
- * members than these. */
-export type ClassificationEventType =
-  | "CLASSIFICATION_RULE_CREATED"
-  | "CLASSIFICATION_RULE_UPDATED"
-  | "CLASSIFICATION_RULE_DELETED";
-
-export type HealthPolicyEventType =
-  | "HEALTH_POLICY_CREATED"
-  | "HEALTH_POLICY_UPDATED"
-  | "HEALTH_POLICY_DISABLED"
-  | "HEALTH_POLICY_DELETED";
-
-export const CLASSIFICATION_EVENT_TYPES: ClassificationEventType[] = [
-  "CLASSIFICATION_RULE_CREATED",
-  "CLASSIFICATION_RULE_UPDATED",
-  "CLASSIFICATION_RULE_DELETED",
-];
-
-export const HEALTH_POLICY_EVENT_TYPES: HealthPolicyEventType[] = [
-  "HEALTH_POLICY_CREATED",
-  "HEALTH_POLICY_UPDATED",
-  "HEALTH_POLICY_DISABLED",
-  "HEALTH_POLICY_DELETED",
-];
-
 export interface AuditEventResponse {
   id: string;
   event_type: string;

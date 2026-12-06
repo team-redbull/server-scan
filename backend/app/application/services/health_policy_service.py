@@ -5,17 +5,16 @@ the domain evaluation engine (`app.domain.services.health.evaluate.
 evaluate_health`) so callers never have to remember to do those three
 steps in the right order themselves.
 
-Two ways to reach it, mirroring `ClassificationService`'s own
-`classify_server` / `load_ruleset`+`classify_with_ruleset` split, and for
-the same reason: `evaluate_server` loads every stored policy fresh on
-every call (right for a single, standalone evaluation — the
-`POST /servers/{id}/health/recalculate` route); `load_policies` +
-`evaluate_with_policies` split that load out for a caller evaluating many
-servers in one run — the ingestion pipeline
-(`app.application.services.ingest`), which used to call `evaluate_server`
-per server and, per P1 in `docs/notes/2026-09-audit.md`, was issuing
-~10,000 uncached collection reads on a 10,000-server run for an answer
-that cannot change during that run.
+One way to reach it: `load_policies` + `evaluate_with_policies`, the load
+split out so a caller evaluating many servers in one run loads once — the
+ingestion pipeline (`app.application.services.ingest`), which used to
+load every stored policy per server and, per P1 in
+`docs/notes/2026-09-audit.md`, was issuing ~10,000 uncached collection
+reads on a 10,000-server run for an answer that cannot change during that
+run. The `POST /servers/{id}/health/recalculate` route calls the same pair
+for its one server, because it needs the policies too (for the
+`HEALTH_CHANGED` event's data). The per-server `evaluate_server` both used
+to call had no caller left after `42b7a4d` and was deleted (2026-12-05).
 
 `validate_policy_write` is a free function, not a method, for the same
 reason `classification_service.validate_rule_write` is: its only caller
@@ -143,23 +142,6 @@ class HealthPolicyService:
         """
         self._policy_repo = policy_repo
         self._registry = registry
-
-    async def evaluate_server(self, server: Server) -> HealthState:
-        """
-        Load every stored policy fresh and evaluate against this server's facts.
-
-        For one standalone evaluation (`POST .../health/recalculate`); a
-        loop over many servers uses `load_policies` + `evaluate_with_policies`.
-
-        Args:
-            server (Server): The server to evaluate.
-
-        Returns:
-            HealthState: The resolved overall severity and every firing/
-                suppressed evaluation.
-        """
-        policies = await self.load_policies()
-        return self.evaluate_with_policies(server, policies)
 
     async def load_policies(self) -> list[HealthPolicy]:
         """

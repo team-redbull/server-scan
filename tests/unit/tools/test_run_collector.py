@@ -249,11 +249,9 @@ class TestBuildProvider:
 class FakeIngestService:
     def __init__(self, *, error: Exception | None = None) -> None:
         self._error = error
-        self.ingested = 0
         self.managers: list[Any] = []
 
     async def ingest(self, provider: Any, *, managers: Any = (), sites: Any = ()) -> Any:
-        self.ingested += 1
         self.managers = list(managers)
         if self._error is not None:
             raise self._error
@@ -296,7 +294,7 @@ class TestRunOneManager:
 
             async def _list_servers(self) -> Any:
                 return
-                yield
+                yield  # noqa: V201
 
         monkeypatch.setattr(run_collector, "_build_provider", _factory(PartiallyFailedProvider()))
         result = await _run_one_manager(
@@ -1783,7 +1781,7 @@ class _CountingProvider(ServerInventoryProvider):
 
     async def _list_servers(self) -> AsyncGenerator[ProviderServer, None]:
         return
-        yield
+        yield  # noqa: V201
 
 
 class TestFailureCountersAreDelegated:

@@ -52,6 +52,7 @@ if [ "$want_backend" = 1 ]; then
   step "ty" uv run ty check backend/app tools tests
   step "comment density" uv run python scripts/check_comment_density.py
   step "import-linter" uv run lint-imports
+  step "vulture" uv run vulture
   # CI's `lint` job also audits dependencies. These need the network and fail
   # on an advisory published AFTER your last green run, with no code change.
   step "pip-audit" uv run --with pip-audit pip-audit --skip-editable
@@ -111,6 +112,7 @@ fi
 if [ "$want_frontend" = 1 ]; then
   step "npm audit" sh -c 'cd frontend && npm audit --omit=dev'
   step "npm run lint" sh -c 'cd frontend && npm run lint'
+  step "knip" sh -c 'cd frontend && npm run knip'
   step "npm run typecheck" sh -c 'cd frontend && npm run typecheck'
   step "vitest" sh -c 'cd frontend && npm run test -- --run'
   step "npm run build" sh -c 'cd frontend && npm run build'
