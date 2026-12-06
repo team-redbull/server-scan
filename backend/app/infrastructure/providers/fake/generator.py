@@ -295,6 +295,9 @@ _FABRIC_COLLECTORS = (ManagerType.UCS_CENTRAL, ManagerType.INTERSIGHT)
 
 _NAME_ENVIRONMENTS = ("prod", "prep", None)
 
+# A conf type token some `upi` names carry (ADR-0074), picked by index, so no random draw.
+_NAME_CONF_TOKENS = ("c2", "c206", "c2.1", "c203")
+
 # Weighted name families; the weights are deliberate — see the doc above.
 _NAME_FAMILIES = (
     "hosted_cluster",
@@ -601,7 +604,8 @@ def _build_name(
         # ocp4-prod-tlv-infra-01
         role = rng.choice(_NAME_ROLES)
         environment = rng.choice(_NAME_ENVIRONMENTS)
-        prefix = f"ocp4-{environment}" if environment else "ocp4"
+        conf = f"-{_NAME_CONF_TOKENS[index % len(_NAME_CONF_TOKENS)]}" if index % 3 == 0 else ""
+        prefix = f"ocp4{conf}-{environment}" if environment else f"ocp4{conf}"
         return f"{prefix}-{site_code}-{role}-{index % 100:02d}"
 
     # No site token and no classifiable shape, on purpose.

@@ -69,6 +69,7 @@ MEMBERSHIP_RUNS_COLLECTION = "membership_runs"
 CLASSIFICATION_RULES_COLLECTION = "classification_rules"
 HEALTH_POLICIES_COLLECTION = "health_policies"
 AUDIT_EVENTS_COLLECTION = "audit_events"
+SWITCH_PAIR_ZONES_COLLECTION = "switch_pair_zones"
 API_TOKENS_COLLECTION = "api_tokens"
 CONFS_COLLECTION = "confs"
 ACI_MAC_CACHE_COLLECTION = "aci_mac_cache"
@@ -137,6 +138,14 @@ SERVER_INDEXES: list[IndexModel] = [
     IndexModel(
         [("maintenance.enabled", ASCENDING), ("name_normalized", ASCENDING), ("_id", ASCENDING)],
         name="maintenance_enabled_name_id",
+    ),
+    IndexModel(
+        [("zone", ASCENDING), ("name_normalized", ASCENDING), ("_id", ASCENDING)],
+        name="zone_name_id",
+    ),
+    IndexModel(
+        [("conf_type", ASCENDING), ("name_normalized", ASCENDING), ("_id", ASCENDING)],
+        name="conf_type_name_id",
     ),
     IndexModel(
         [("source_provider", ASCENDING), ("name_normalized", ASCENDING), ("_id", ASCENDING)],

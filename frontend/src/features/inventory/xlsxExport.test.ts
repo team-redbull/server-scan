@@ -13,6 +13,8 @@ function row(overrides: Partial<ServerRow> = {}): ServerRow {
     server_type: "physical",
     model: "R760",
     site_id: "tlv",
+    zone: null,
+    conf_type: null,
     source_provider: "OPENMANAGE",
     installation_type: "UPI",
     health: "HEALTHY",
@@ -83,6 +85,8 @@ describe("rowsToXlsx", () => {
       "Model",
       "Serial",
       "SPT",
+      "Zone",
+      "Conf type",
       "Installation",
       "MCE",
       "Cluster",
@@ -101,6 +105,8 @@ describe("rowsToXlsx", () => {
         model: "PowerEdge R760",
         serial: "SN001",
         profile_template_name: "gold-template",
+        zone: "az2",
+        conf_type: "c2.1",
         health: "CRITICAL",
       }),
       row({
@@ -117,6 +123,8 @@ describe("rowsToXlsx", () => {
       "PowerEdge R760",
       "SN001",
       "gold-template",
+      "az2",
+      "c2.1",
       "INSTALLED",
       "mce-1",
       "ocp4-tlv",
@@ -166,7 +174,7 @@ describe("rowsToXlsx", () => {
 
   it("covers the header and every row with the filter range", () => {
     expect(sheetOf([row(), row(), row()])).toContain(
-      '<autoFilter ref="A1:J4"/>',
+      '<autoFilter ref="A1:L4"/>',
     );
   });
 });

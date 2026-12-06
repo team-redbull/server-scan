@@ -115,6 +115,12 @@ class Server(BaseModel):
     site_from_name: str | None = None
     manager_id: str | None = None
 
+    # Set by an admin only (ADR-0074); a plain `str` so the list in `placement.ZONES` can change.
+    zone: str | None = None
+    # The admin's value if any, else read from the name on every ingest (ADR-0074).
+    conf_type: str | None = None
+    conf_type_override: str | None = None
+
     tags: list[str] = Field(default_factory=list)
     search_tokens: list[str] = Field(default_factory=list)
 

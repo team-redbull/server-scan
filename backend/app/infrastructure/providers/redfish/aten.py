@@ -42,8 +42,10 @@ def _reject_entities(body: bytes) -> None:
         body (bytes): The raw response body.
 
     Raises:
-        AtenError: If it contains `<!DOCTYPE` or `<!ENTITY`.
+        AtenError: If it contains `<!DOCTYPE`, `<!ENTITY` or a NUL byte (a wide encoding).
     """
+    if b"\x00" in body:
+        raise AtenError("the SMBIOS answer is not 8-bit XML (UTF-16/32 would hide a DTD)")
     head = body.upper()
     if b"<!DOCTYPE" in head or b"<!ENTITY" in head:
         raise AtenError("the SMBIOS answer declares a DTD or entity; refusing to parse it")

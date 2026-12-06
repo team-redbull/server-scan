@@ -100,6 +100,8 @@ _ROW_PROJECTION: dict[str, int] = {
     "identity.serial": 1,
     "model": 1,
     "site_id": 1,
+    "zone": 1,
+    "conf_type": 1,
     "source_provider": 1,
     "classification.installation_type": 1,
     "health.overall": 1,

@@ -154,6 +154,13 @@ documents. `--epoch auto` is `floor(unix_time / 21600) % 8`.
   `INVENTORY_SITE_BMC_PREFIXES` names a site from the BMC IP's leading octets and that wins. Both
   answers are stored (`site_from_bmc`, `site_from_name`); a disagreement is the CRITICAL
   `name.site_conflict` health reason.
+- **A zone and a conf type are placement fields, not collected ones** (ADR-0074). `Server.zone`
+  (`az1`/`az2`/`az3`, the list is `placement.ZONES`) is written only by an admin through
+  `PUT /servers/{id}/zone` and carried forward by ingest. `Server.conf_type` (`c203`, `c2.1`) is read from
+  the name by `parse_conf_type` on every ingest unless an admin set `conf_type_override`
+  (`PUT /servers/{id}/conf-type`; `null` returns it to the name). Both are `GET /servers` filters
+  (`unassigned` for none), `ServerRow` fields and inventory dropdowns; the writes are
+  `placement_service.PlacementService`, audited as `SERVER_ZONE_CHANGED` / `SERVER_CONF_TYPE_CHANGED`.
 - **Attachments only from the two fabric-interconnect collectors**, the
   set the seeded `connectivity.fabric_paths_down` policies are scoped to
   (ADR-0030), reporting both the physical `adaptorExtEthIf` uplinks and
@@ -209,8 +216,8 @@ documents. `--epoch auto` is `floor(unix_time / 21600) % 8`.
   a `TOKEN` actor at that role, for a machine caller like the BMH generator
   that can't do an interactive AD login; otherwise a session cookie is
   verified. Anything else is 401. `require_admin` layers `role is
-  Role.ADMIN` on top, applied to the eight mutation endpoints in
-  `servers.py` (maintenance, reservation, reclassify, health recalculate, `POST /servers/available`, refresh). **The audit trail is admin/auditor only** (ADR-0043):
+  Role.ADMIN` on top, applied to the eleven mutation endpoints in
+  `servers.py` (maintenance, reservation, reclassify, health recalculate, `POST /servers/available`, refresh, `DELETE /servers/{id}`, `PUT` zone and conf-type), plus the switch-pair zone `PUT`/`DELETE` of ADR-0075 in `switch_zones.py`. **The audit trail is admin/auditor only** (ADR-0043):
   `events_router` carries `require_audit_access`, so a viewer gets 403 on `/events`,
   `/events/actors` and `/servers/{id}/events`; `AUDITOR` is read-only plus that. The SPA
   mirrors it with `useCanReadAudit()` (nav link, `AuditGate` on `/events`, the History tab).
@@ -1113,6 +1120,11 @@ and exposed via reclassify/recalculate endpoints.
   `Server.maintenance`, never `classification`/`health`, so a server can
   be simultaneously HOSTED_CLUSTER, CRITICAL, and in maintenance without
   the three concepts interfering.
+- **A switch pair's zone (ADR-0075) is its own small collection, not a server field**: `switch_pair_zones`, one document
+  per pair keyed by the two lowercased, sorted names, read by `GET /switch-pairs/zone?switch=a&switch=b` and written by an
+  admin `PUT`/`DELETE` on the same path (audit events with `server_id` null). No server's zone is derived from it.
+- A zone or conf type write (ADR-0074) follows the same shape: a revision-checked upsert in
+  `PlacementService`, an audit event, and the same detail and list cache invalidation.
 - **A maintenance write clears the cached list pages, facet counts and the `/servers/rows` body**
   (`_invalidate_list_cache`, ADR-0028), as do a reservation, the `/servers/available` recheck and
   `POST /servers/{id}/refresh`: the operator-initiated writes. A collector run's ingest keeps paying the TTL. Without this the "Maintenance only" filter

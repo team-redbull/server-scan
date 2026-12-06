@@ -80,9 +80,12 @@ Loaded only when a `frontend/` file is open.
   gray `VendorBar` stays under it because the API has health per card, not per vendor. **`VendorBar` lists Physical, VM,
   then Dell/Cisco/HPE/Standalone** (no KubeVirt row: VM is the `kubevirt` count, Physical the total minus it), and every
   row is a `CountLink` into `/servers` with `server_type=` or `vendor=` added to the card's own filters.
+- **Zone and conf type (ADR-0074)** are `ServerRow` fields and two dropdowns beside Site (`?zone=`, `?conf_type=`, `unassigned` = none). Zone options are
+  `ZONES` in `api/sites.ts` (mirror of the backend list) plus any zone the fleet carries; conf types are read off the rows in natural order. The detail
+  Overview shows both, and the XLSX export has both columns; there is no edit control yet, only the admin endpoints. The switch-pair zone (ADR-0075) has no UI at all; its two event types are in `WRITTEN_EVENT_TYPES` ("Switches a + b: zone none -> az1").
 - **`server_type` (`physical`|`vm`) is derived from the vendor** (`server_type_of`, only `KUBEVIRT` is `vm`), never stored:
   on `ServerRow`/`ServerDetail` and shown under the model on the detail page. It has a **Type dropdown** again since 2026-12-02 (operator's call; it was removed 2026-11-24): ticks `?server_type=` like the other
-  filters, so the filter row now holds nine dropdowns (re-measure at 1440 if it grows); a Sites card's Physical/VM/vendor rows are links even at 0 (an empty list, not the card's own link).
+  filters, so the filter row held nine dropdowns (eleven since the Zone and Conf type dropdowns of 2026-12-06, ADR-0074; measured at 1440 the same day in Chromium: one row, 100 px each, no clipped label, no sideways page scroll); a Sites card's Physical/VM/vendor rows are links even at 0 (an empty list, not the card's own link).
 - **The inventory table scrolls inside its own box and the page does not** (2026-11-18, `InventoryTable`): the wrapper is
   `relative overflow-auto overscroll-contain` with a `maxHeight` of `innerHeight` minus its absolute top minus everything under it
   (the rest of its column, `main`'s bottom padding, the footer), re-measured on resize and by a `ResizeObserver` on the column, never from

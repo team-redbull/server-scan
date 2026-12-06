@@ -134,6 +134,10 @@ export interface ServerRow {
   server_type: ServerType;
   model: string | null;
   site_id: SiteCode | null;
+  /** Set by an admin only (ADR-0074); null until then. */
+  zone: string | null;
+  /** The admin's override, else read from the name (`c203`, `c2.1`); null when neither. */
+  conf_type: string | null;
   source_provider: string | null;
   installation_type: InstallationType;
   health: HealthSeverity;
@@ -406,6 +410,10 @@ export interface ServerDetail {
   maintenance: MaintenanceState;
   reservation: ReservationState;
   site_id: SiteCode | null;
+  zone: string | null;
+  conf_type: string | null;
+  /** The admin's own value; null when `conf_type` is read from the name (ADR-0074). */
+  conf_type_override: string | null;
   manager_id: string | null;
   source_provider: string | null;
   /** Never reconciled with `classification.installation_type`: the two

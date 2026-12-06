@@ -350,7 +350,7 @@ long form of each entry is in the 2026-09-13 archive.
 - **Every router except `health`/`auth`/`metrics` requires a resolved caller**
   (ADR-0034): `app.main` mounts `Depends(get_current_actor)` at
   `include_router`. A **write** also needs `Depends(require_admin)` (currently
-  the nine mutation endpoints (maintenance, reservation, reclassify, health recalculate, `POST /servers/available`, refresh, `DELETE /servers/{id}`) in `servers.py`, plus `POST /openshift/clusters/{kind}/{name}/decommission` in `openshift.py`, whose `GET` is admin only too) — a new mutation endpoint must
+  the eleven mutation endpoints (maintenance, reservation, reclassify, health recalculate, `POST /servers/available`, refresh, `DELETE /servers/{id}`, `PUT /servers/{id}/zone` and `/conf-type`) in `servers.py`, plus `POST /openshift/clusters/{kind}/{name}/decommission` in `openshift.py`, whose `GET` is admin only too) — a new mutation endpoint must
   add it explicitly. Machine callers send `Authorization: Bearer
   <api_token_admin|viewer>`; `auth.enabled=false` returns a fixed dev-admin actor.
 - **`Server.openshift` is written by two CronJobs and nothing else, and the
@@ -393,6 +393,13 @@ long form of each entry is in the 2026-09-13 archive.
   cannot load what a newer collector writes). A new collector template goes there, not in server-scan; prunes stay in
   server-scan. **One KubeVirt collector per KubeVirt cluster**, manager `mgr_kubevirt_<slug>` (cluster name required); every
   other type is one manager per type. Collectors set `INVENTORY_AUTH_ENABLED=false` (unless the hub release mounts the API's auth Secret and consumes its ConfigMap, ADR-0060) and use no Redis.
+- **A zone is set only by an admin and a conf type is read from the name unless overridden** (ADR-0074): `Server.zone` (`ZONES` in
+  `value_objects/placement.py`, the one list to edit) is never written by a collector and ingest carries it forward; `conf_type`
+  (`c203`, `c2.1`) is `parse_conf_type(name)` on every ingest unless `conf_type_override` is set (`PUT /servers/{id}/conf-type`, `null`
+  clears it). Both empty until set, both filters (`unassigned` = none); the frontend's `ZONES` in `api/sites.ts` must follow the backend's.
+- **A switch pair's zone is its own collection and no server reads it** (ADR-0075): `switch_pair_zones`, `_id` = the two lowercased, sorted
+  names joined by `|`, so order and case never matter; `GET /switch-pairs/zone?switch=a&switch=b` (any caller) and admin `PUT`/`DELETE` on the
+  same path, audited with `server_id` null. Leaves and FIs are matched as exact text; the PUT does not check a switch exists.
 - **A server's site is the BMC IP prefix first, then the name, then the profile DN** (ADR-0057 reverses ADR-0056; the iDRAC
   is the source of truth). `INVENTORY_SITE_BMC_PREFIXES`, `SiteCatalog.parse_bmc`: whole octets, longest wins, IPv4 only; any
   caller building a catalog for ingest passes both specs. `Server.site_from_bmc`/`site_from_name` keep both answers, and a
@@ -445,7 +452,7 @@ long form of each entry is in the 2026-09-13 archive.
   0026; list-cache invalidation 0028; fleet gauges 0029; self-deploying
   releases 0031; AD login and roles 0034; login throttle 0039; bounded login path 0042; auditor
   role and audit-trail access 0043; ingest write discipline 0044; audit retention 0045; RAID detection 0048;
-  CI parallel tests and image prebuild 0049; admin CronJob trigger 0055; site from BMC IP 0056, BMC-first site and the `name` health category 0057; iDRAC reset on all-UNKNOWN disks/NICs 0050; rename event and byte units 0051; KubeVirt VM collector 0058; a VM's host (`Server.vm_host`, `GET /servers/{id}/vm-host`) and CPU modes stored as no model 0059; collectors chart 0060; confs (read-only `confs` collection) 0061; Dell NIC to ACI leaf port 0073.
+  CI parallel tests and image prebuild 0049; admin CronJob trigger 0055; site from BMC IP 0056, BMC-first site and the `name` health category 0057; iDRAC reset on all-UNKNOWN disks/NICs 0050; rename event and byte units 0051; KubeVirt VM collector 0058; a VM's host (`Server.vm_host`, `GET /servers/{id}/vm-host`) and CPU modes stored as no model 0059; collectors chart 0060; confs (read-only `confs` collection) 0061; Dell NIC to ACI leaf port 0073; zone and conf type 0074; switch-pair zone 0075.
 
 ## Verifying your work
 
@@ -496,10 +503,12 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-12-06 — `smbios_serial`: the ATEN CGI serial for iLO4-class standalone BMCs (ADR-0016 update 2026-12-06).**
+**2026-12-06 — three features in one PR: `smbios_serial` (ADR-0016 update), a server's zone and conf type (ADR-0074) and a switch pair's zone (ADR-0075).**
 Moved to `docs/notes/session-log.md`: `Conf.rack_units` (PR #54).
 
-**Branch `feat/aten-smbios-serial`.** `smbios_serial = true` in the redfish inventory (host/group/defaults, off by default) makes
+**Branch `feat/aten-smbios-serial`.** (1) `smbios_serial = true` in the redfish inventory (host/group/defaults, off by default) makes
 `aten.py` read `SYSTEM/@SN` from `/cgi/ipmi.cgi` and `mapping._resolve_serial` prefer it; any failure only warns. It also names the
 failure stub. **Turning it on mints new documents: 27 old ones (25 `hp` board-`Version` serials + 2 serial-less stubs) are the
 operator's to delete by id after the first flagged run.** Not covered: the BMC's concurrent-session ceiling (never probed).
+(2) `Server.zone` (admin only, `PUT /servers/{id}/zone`, list `ZONES`) and `Server.conf_type` (read from the name, or the admin's
+`conf_type_override` via `PUT /servers/{id}/conf-type`), both filters and inventory dropdowns, empty until set. No edit control in the UI yet. (3) `GET|PUT|DELETE /switch-pairs/zone` (ADR-0075): the zone of a pair of leaves or FIs, in a new `switch_pair_zones` collection.

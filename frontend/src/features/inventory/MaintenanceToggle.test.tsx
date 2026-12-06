@@ -13,6 +13,8 @@ function makeServer(overrides: Partial<ServerRow> = {}): ServerRow {
     server_type: "physical",
     model: "PowerEdge R760",
     site_id: "tlv",
+    zone: null,
+    conf_type: null,
     source_provider: "OPENMANAGE",
     installation_type: "UPI",
     health: "HEALTHY",

@@ -25,7 +25,7 @@ mutations need the admin token. Maintained by hand against the app's OpenAPI sch
 ACI leaf names (`leaf-625`, `625`) and switch-port MACs; (minimum length enforced:
 `SEARCH_QUERY_TOO_SHORT`). Response: `{items: [ServerSummary], page: {next_cursor, has_more, page_size, count, count_capped}}`.
 
-`ServerSummary`: `id, name, vendor, server_type (physical|vm; vm = a KubeVirt VM), model, site_id, manager_id, source_provider,
+`ServerSummary`: `id, name, vendor, server_type (physical|vm; vm = a KubeVirt VM), model, site_id, zone, conf_type, manager_id, source_provider,
 classification{installation_type, matched_rule_name, matched_pattern, matched_field},
 health{overall, memory, storage, raid, network, connectivity, power, gpu, bmc, name, profile, reasons[], active_policy_keys[]},
 maintenance{enabled, reason, created_by, created_at, expected_end},
@@ -39,7 +39,7 @@ changes, not on every collector run; `last_seen_at` is the per-run "confirmed" s
 
 `GET /api/v1/servers/rows` - whole fleet as flat rows, `{items: [ServerRow], generated_at, warranty_expiring_days}` (`generated_at` = newest `updated_at` or `last_seen_at`; `warranty_expiring_days` = the "expiring soon" window, default 90).
 Weak ETag: send `If-None-Match` to get a bodiless 304 when nothing changed.
-`ServerRow`: `id, name, vendor, server_type (physical|vm; vm = a KubeVirt VM), model, site_id, source_provider, installation_type, health,
+`ServerRow`: `id, name, vendor, server_type (physical|vm; vm = a KubeVirt VM), model, site_id, zone, conf_type, source_provider, installation_type, health,
 health_reasons[] ({severity, message, policy_key, policy_name}: each fired policy, message = its policy name when it has none; empty for HEALTHY),
 maintenance, reservation, openshift_state, cluster_name, mce_name, openshift_reported_name,
 contested_with, profile_template_name, last_seen_at, stale, reachable, serial, bmc_host, macs[], leaves[], aci_macs[], warranty_found, warranty_expires_on`.
@@ -112,7 +112,7 @@ Auditor or admin token only.
 `GET /api/v1/servers/{server_id}/events` - one server's history.
 Event: `id, event_type, server_id, server_name, server_serial, server_bmc (snapshots at write time; null on old events of a server that is gone), actor{type,id,...}, request_id, created_at, data`.
 Types: `HEALTH_CHANGED` (data has `from_reasons`/`to_reasons`), `CLASSIFICATION_CHANGED` (data has `from`/`to` and, when the server was renamed in the same collection, `name_from`/`name_to`),
-`OPENSHIFT_STATE_CHANGED`, `MAINTENANCE_ENABLED|UPDATED|DISABLED`, `SERVER_RESERVED|RELEASED|RESERVATION_REFUSED`,
+`OPENSHIFT_STATE_CHANGED`, `SERVER_ZONE_CHANGED` (data `before`, `after`), `SWITCH_PAIR_ZONE_SET|REMOVED` (data `switches`, `before`, `after`), `SERVER_CONF_TYPE_CHANGED` (data `before`, `after`, `override`), `MAINTENANCE_ENABLED|UPDATED|DISABLED`, `SERVER_RESERVED|RELEASED|RESERVATION_REFUSED`,
 `SERVER_CREATED|UPDATED|DELETED|PRUNED` (`SERVER_DELETED` = an admin removed it by hand; data has `vendor`, `source_provider`, `forced`, `overridden`), `SERVER_RENAMED` (the manager reports a new name for a known server; data has `name_from`, `name_to`; `server_name` is the new one), `IDRAC_RESET` (the Dell collector restarted a server's iDRAC because every disk or NIC read UNKNOWN; data has `trigger` `disks|nics|both`, `outcome` `requested|unconfirmed|failed`, `bmc_host`, `detail`, `active_jobs`, `powered_on` = the host was off and was powered on first, `power_state` = its `PowerState` read before anything was sent, `On`/`Off`/null), `AUDIT_PURGED` (weekly retention job; data has `deleted`, `retention_days`, `cutoff`; events older than 180 days by default are gone), `LOGIN_SUCCEEDED` / `LOGIN_DENIED` (every authenticated login; `actor.id` and `data.user` are the username, `data.role` is `ADMIN|AUDITOR|VIEWER`, or `NO_PERMISSION` (in no list) or `BLOCKED` (on `auth.blockedUsers`) for a refused one; no server), `TOKEN_CREATED|TOKEN_REVOKED`, `JOB_TRIGGERED` (an admin ran a CronJob by hand from the UI; data has `cronjob`, `job`, `namespace`, and `no_cache: true` for a run without cache; no server), `CLUSTER_NOT_REPORTING` (a membership job passed 7 days with no run, recorded once per silent stretch; data has `kind`, `name`, `held`, `last_run_at`, `silent_seconds`; no server; actor `cluster-watch`), `CLUSTER_DECOMMISSIONED` (an admin retired a destroyed cluster's job; data has `kind`, `name`, `freed`, `last_run_at`), `SERVER_REFRESHED` (an admin fetched one server from its manager; data has `manager_type`, `changed`), `ACI_CHANGED` (the weekly ACI job wrote a Dell server's `aci`; data has `fabric`, `first_scan`, `nics_before`, `nics_after`, `leaves_before`, `leaves_after`, `changed_nics` (at most 20 FQDDs); actor SYSTEM `aci`, which can also emit `HEALTH_CHANGED` for the same server; written as each server is resolved, so they appear during a run, and one server can get two in a run), `RENAME_REQUESTED` (the 5-minute rename sweep asked the renamer service to rename this server to the fleet convention; data has `outcome` `renamed|unchanged|would_rename|conf_mismatch|failed`, `dry_run`, `name_from`, `name_to`, `conf_id`, `variant`, `error`, `nearest_confs`; actor `rename-fleet`), plus rule/policy/site/manager events.
 
 ## Sites
@@ -160,10 +160,21 @@ looks unauthenticated here. To check a token, make a cheap read such as `GET /ap
 `POST /api/v1/auth/login|logout` - browser session only; machine callers use the bearer token.
 Login answers `429 RATE_LIMITED` with a `Retry-After` header after repeated wrong passwords
 for one username; wait it out, do not retry.
+`GET /api/v1/switch-pairs/zone?switch=<a>&switch=<b>` (ADR-0075) - the zone of a pair of switches (ACI leaves or fabric
+interconnects), names matched case-insensitively and in either order: `{switches: [a, b] (lowercase, sorted), zone}`; `404 NOT_FOUND`
+when the pair was never mapped; `422` for one name, three, a blank or the same switch twice. Any signed-in token may read it.
 `GET /health/live`, `GET /health/ready` - unauthenticated probes.
 
 ## Write endpoints (admin only)
 
+`PUT /api/v1/switch-pairs/zone` (body `{"switches": ["leaf-1140", "leaf-1141"], "zone": "az1"}`; 422 for a zone outside the list or a bad pair)
+maps a pair, and `DELETE /api/v1/switch-pairs/zone?switch=a&switch=b` unmaps it (204, or 404); both are audited (`SWITCH_PAIR_ZONE_SET`
+with `switches`, `before`, `after`; `SWITCH_PAIR_ZONE_REMOVED` with `switches`, `before`; `server_id` is null).
+
+`PUT /api/v1/servers/{id}/zone` (body `{"zone": "az1"|"az2"|"az3"|null}`, null clears) and
+`PUT /api/v1/servers/{id}/conf-type` (body `{"conf_type": "c203"|"c2.1"|...|null}`; null removes the override and the name
+speaks again; 422 for a value outside the list or not `c<digits>[.<digits>]`), each returns the `ServerDetail` and is audited
+(`SERVER_ZONE_CHANGED`, `SERVER_CONF_TYPE_CHANGED`; a no-op writes nothing). `ServerDetail` also carries `conf_type_override`.
 `PUT|DELETE /api/v1/servers/{id}/maintenance`, `POST|DELETE /api/v1/servers/{id}/reservation`
 (install lock, ADR-0035), `POST /api/v1/servers/{id}/reclassify`,
 `POST /api/v1/servers/{id}/health/recalculate`, `POST /api/v1/servers/{id}/refresh` (reads that one

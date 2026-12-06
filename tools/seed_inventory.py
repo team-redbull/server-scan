@@ -31,11 +31,13 @@ from app.application.services.pipeline import health_from_state
 from app.config import get_settings
 from app.config.settings import Settings
 from app.domain.enums import OpenShiftState, Vendor
+from app.domain.models.audit_event import Actor, ActorType
 from app.domain.models.manager import LEGACY_KUBEVIRT_MANAGER_ID, ManagerRun
 from app.domain.services.health.metrics import build_default_registry
 from app.domain.services.regex_engine import RegexModuleEngine
 from app.domain.services.search_tokens import build_search_tokens
 from app.domain.value_objects.gpu_catalog import gpu_catalog
+from app.domain.value_objects.placement import normalize_switch_pair
 from app.domain.value_objects.site import site_catalog
 from app.infrastructure.logging import configure_logging
 from app.infrastructure.mongodb import MongoClientHolder
@@ -49,11 +51,17 @@ from app.infrastructure.mongodb.indexes import ensure_indexes
 from app.infrastructure.mongodb.manager_repository import MongoManagerRepository
 from app.infrastructure.mongodb.server_repository import MongoServerRepository
 from app.infrastructure.mongodb.site_repository import MongoSiteRepository
+from app.infrastructure.mongodb.switch_pair_zone_repository import MongoSwitchPairZoneRepository
 from app.infrastructure.mongodb.warranty_source import warranty_source
 from app.infrastructure.providers.fake.aci import aci_for
 from app.infrastructure.providers.fake.confs import generate_confs
 from app.infrastructure.providers.fake.generator import list_managers, list_sites
 from app.infrastructure.providers.fake.openshift import openshift_for
+from app.infrastructure.providers.fake.placement import (
+    conf_type_override_for,
+    zone_for,
+    zone_for_pair,
+)
 from app.infrastructure.providers.fake.provider import fake_providers
 from app.infrastructure.providers.fake.warranty import SEED_MARKER, fake_warranty_docs
 from app.utils.timeutil import utcnow
@@ -237,8 +245,11 @@ async def _run(*, count: int, seed: int, epoch: int = 0) -> None:
             HealthPolicyService(policy_repo=policy_repo, registry=registry),
         )
 
+        switch_pairs = await _seed_switch_pairs(mongo)
+
         logger.info(
             "seed.completed",
+            switch_pairs=switch_pairs,
             fetched=fetched,
             created=created,
             updated=updated,
@@ -254,7 +265,7 @@ async def _run(*, count: int, seed: int, epoch: int = 0) -> None:
 
 async def _seed_openshift(repo: MongoServerRepository, health: HealthPolicyService) -> int:
     """
-    Stand in for the two OpenShift jobs and the ACI job, over the fleet just seeded.
+    Stand in for the OpenShift and ACI jobs and an admin setting zones, over the fleet just seeded.
 
     A second pass: a `ProviderServer` has no `openshift` field, and seeding
     it through a collector would model a data path that does not exist.
@@ -283,6 +294,9 @@ async def _seed_openshift(repo: MongoServerRepository, health: HealthPolicyServi
         for server in page.items:
             server.openshift = openshift_for(server)
             server.aci = aci_for(server)
+            server.zone = zone_for(server)
+            server.conf_type_override = conf_type_override_for(server)
+            server.conf_type = server.conf_type_override or server.conf_type
             if server.aci is not None:
                 state = health.evaluate_with_policies(server, policies)
                 server.health = health_from_state(state)
@@ -294,6 +308,30 @@ async def _seed_openshift(repo: MongoServerRepository, health: HealthPolicyServi
             break
         cursor = page.next_cursor
     return reported
+
+
+async def _seed_switch_pairs(mongo: MongoClientHolder) -> int:
+    """
+    Map each pair of leaves the seeded servers sit on to a zone, as an admin would (ADR-0075).
+
+    Args:
+        mongo (MongoClientHolder): Where the fleet was just written.
+
+    Returns:
+        int: How many leaf pairs were mapped.
+    """
+    pairs: set[tuple[str, str]] = set()
+    async for doc in mongo.db["servers"].find(
+        {"aci.nics.leaf": {"$ne": None}}, {"aci.nics.leaf": 1}
+    ):
+        leaves = sorted({nic["leaf"] for nic in doc["aci"]["nics"] if nic.get("leaf")})
+        if len(leaves) >= 2 and (pair := normalize_switch_pair(leaves[0], leaves[1])):
+            pairs.add(pair)
+    repo = MongoSwitchPairZoneRepository(mongo)
+    seeder = Actor(type=ActorType.SYSTEM, id="seed")
+    for pair in sorted(pairs):
+        await repo.set_zone(pair, zone_for_pair(pair), seeder)
+    return len(pairs)
 
 
 def main(argv: list[str] | None = None) -> None:

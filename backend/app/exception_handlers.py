@@ -167,7 +167,8 @@ def register_exception_handlers(app: FastAPI) -> None:
             code=ErrorCode.VALIDATION_ERROR,
             title="Validation Error",
             detail="The request did not pass schema validation.",
-            details={"errors": exc.errors()},
+            # `ctx` can hold the validator's own exception, which is not JSON.
+            details={"errors": [{k: v for k, v in e.items() if k != "ctx"} for e in exc.errors()]},
         )
 
     @app.exception_handler(StarletteHTTPException)

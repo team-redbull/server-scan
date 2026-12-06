@@ -16,6 +16,8 @@ function row(name: string, overrides: Partial<ServerRow> = {}): ServerRow {
     server_type: "physical",
     model: "UCSC-C220-M5SX",
     site_id: "bat-yam",
+    zone: null,
+    conf_type: null,
     source_provider: "UCS_CENTRAL",
     installation_type: "UPI",
     health: "HEALTHY",

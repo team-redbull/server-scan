@@ -39,6 +39,7 @@ from app.api.v1.openshift import router as openshift_router
 from app.api.v1.servers import router as servers_router
 from app.api.v1.sites import router as sites_router
 from app.api.v1.skill import router as skill_router
+from app.api.v1.switch_zones import router as switch_zones_router
 from app.api.v1.tokens import router as tokens_router
 from app.application.services.aci_setup import build_live_refresh
 from app.application.services.audit_service import AuditService
@@ -261,6 +262,7 @@ def create_app() -> FastAPI:
     _authenticated = [Depends(get_current_actor)]
     app.include_router(servers_router, dependencies=_authenticated)
     app.include_router(confs_router, dependencies=_authenticated)
+    app.include_router(switch_zones_router, dependencies=_authenticated)
     app.include_router(classification_rules_router, dependencies=_authenticated)
     app.include_router(health_policies_router, dependencies=_authenticated)
     # The audit trail is admin/auditor only (docs/adr/0043); a viewer is 403.

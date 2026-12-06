@@ -1366,4 +1366,4 @@ after refusing `<!DOCTYPE`/`<!ENTITY`, with a 256 KiB cap (`defusedxml` is not a
 distinct `Version` string (none shared, none of the new serials exists anywhere else, so nothing merges) and 2
 are serial-less unreachable stubs matched by BMC host, which stay too: **27 old documents to delete by id after
 the first flagged run**, once each new document is checked. No migration is written into the collector.
-Enable it for one host first.
+Enable it for one host first. **The new document has no admin-set zone, conf type override, maintenance or reservation (ADR-0074): re-apply them before deleting the old one.**

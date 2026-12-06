@@ -416,6 +416,57 @@ class TestAuditTrailAccess:
             )
             assert write.status_code == 403
 
+    async def test_zone_and_conf_type_writes_are_admin_only(self) -> None:
+        app = _auth_enabled_app(
+            LoginResult.NO_PERMISSION,
+            api_token_admin=SecretStr("admin-token"),
+            api_token_viewer=SecretStr("viewer-token"),
+            api_token_auditor=SecretStr("auditor-token"),
+        )
+        calls = (
+            ("/api/v1/servers/srv_x/zone", {"zone": "az1"}),
+            ("/api/v1/servers/srv_x/conf-type", {"conf_type": "c203"}),
+        )
+        async with (
+            AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+            app.router.lifespan_context(app),
+        ):
+            for path, body in calls:
+                assert (await client.put(path, json=body)).status_code == 401
+                for token in ("viewer-token", "auditor-token"):
+                    resp = await client.put(
+                        path, json=body, headers={"Authorization": f"Bearer {token}"}
+                    )
+                    assert resp.status_code == 403, (path, token)
+                admin = await client.put(
+                    path, json=body, headers={"Authorization": "Bearer admin-token"}
+                )
+                assert admin.status_code == 404, path
+
+    async def test_switch_pair_zone_writes_are_admin_only_and_reads_need_a_login(self) -> None:
+        app = _auth_enabled_app(
+            LoginResult.NO_PERMISSION,
+            api_token_admin=SecretStr("admin-token"),
+            api_token_viewer=SecretStr("viewer-token"),
+            api_token_auditor=SecretStr("auditor-token"),
+        )
+        url = "/api/v1/switch-pairs/zone"
+        body = {"switches": ["leaf-1", "leaf-2"], "zone": "az1"}
+        query_url = f"{url}?switch=leaf-1&switch=leaf-2"
+        async with (
+            AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+            app.router.lifespan_context(app),
+        ):
+            assert (await client.get(query_url)).status_code == 401
+            for token in ("viewer-token", "auditor-token"):
+                headers = {"Authorization": f"Bearer {token}"}
+                assert (await client.put(url, json=body, headers=headers)).status_code == 403
+                assert (await client.delete(query_url, headers=headers)).status_code == 403
+                assert (await client.get(query_url, headers=headers)).status_code in (
+                    200,
+                    404,
+                )
+
     async def test_login_sessions_by_role(self) -> None:
         for role, expected in ((Role.VIEWER, 403), (Role.AUDITOR, 200), (Role.ADMIN, 200)):
             app = _auth_enabled_app(role)

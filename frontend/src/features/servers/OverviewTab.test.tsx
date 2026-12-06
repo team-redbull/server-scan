@@ -86,6 +86,9 @@ function makeServer(overrides: Partial<ServerDetail> = {}): ServerDetail {
     tags: [],
     created_at: "2026-08-13T10:00:00Z",
     site_id: "tlv",
+    zone: null,
+    conf_type: null,
+    conf_type_override: null,
     manager_id: "mgr_1",
     source_provider: "UCS_CENTRAL",
     last_seen_at: "2026-08-13T10:00:00Z",
@@ -123,6 +126,34 @@ describe("OverviewTab matched rule", () => {
   it("shows nothing for a legacy classification", () => {
     render(<OverviewTab server={makeServer()} />);
     expect(screen.queryByText("Matched rule")).not.toBeInTheDocument();
+  });
+});
+
+describe("OverviewTab zone and conf type", () => {
+  it("shows a dash for both until something sets them", () => {
+    render(<OverviewTab server={makeServer()} />);
+    const zone = screen.getByText("Zone").parentElement as HTMLElement;
+    const conf = screen.getByText("Conf type").parentElement as HTMLElement;
+    expect(within(zone).getByText("—")).toBeInTheDocument();
+    expect(within(conf).getByText("—")).toBeInTheDocument();
+  });
+
+  it("shows the zone and a conf type read from the name", () => {
+    render(
+      <OverviewTab server={makeServer({ zone: "az2", conf_type: "c2.1" })} />,
+    );
+    expect(screen.getByText("az2")).toBeInTheDocument();
+    expect(screen.getByText("c2.1")).toBeInTheDocument();
+    expect(screen.queryByText(/set by an admin/)).not.toBeInTheDocument();
+  });
+
+  it("says when an admin set the conf type", () => {
+    render(
+      <OverviewTab
+        server={makeServer({ conf_type: "c300", conf_type_override: "c300" })}
+      />,
+    );
+    expect(screen.getByText("c300 (set by an admin)")).toBeInTheDocument();
   });
 });
 

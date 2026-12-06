@@ -15,6 +15,10 @@ export interface RowFilters {
   vendor?: string[];
   server_type?: string[];
   site_id?: string[];
+  /** `ZONES` values or "unassigned" (no zone set yet). */
+  zone?: string[];
+  /** `c203`-style values or "unassigned" (no conf type read or set). */
+  conf_type?: string[];
   source_provider?: string[];
   installation_type?: string[];
   openshift_state?: string[];
@@ -64,6 +68,8 @@ export interface FacetCounts {
   source_provider: Record<string, number>;
   installation_type: Record<string, number>;
   site_id: Record<string, number>;
+  zone: Record<string, number>;
+  conf_type: Record<string, number>;
   openshift_state: Record<string, number>;
   health: Record<string, number>;
   /** Rows per fired `policy_key`; a row counts once per policy. */
@@ -151,6 +157,10 @@ export function filterRows(
         filters.server_type.includes(row.server_type)) &&
       (!filters.site_id?.length ||
         filters.site_id.includes(row.site_id ?? UNASSIGNED_SITE_ID)) &&
+      (!filters.zone?.length ||
+        filters.zone.includes(row.zone ?? UNASSIGNED_SITE_ID)) &&
+      (!filters.conf_type?.length ||
+        filters.conf_type.includes(row.conf_type ?? UNASSIGNED_SITE_ID)) &&
       (!filters.source_provider?.length ||
         (row.source_provider !== null &&
           filters.source_provider.includes(row.source_provider))) &&
@@ -197,6 +207,8 @@ function searchFields(row: ServerRow): string[] {
     row.serial,
     row.vendor,
     row.site_id,
+    row.zone,
+    row.conf_type,
     row.installation_type,
     row.bmc_host,
     // The MCE an install is headed for, so searching that cluster finds the
@@ -346,6 +358,8 @@ export function facetCounts(rows: ServerRow[]): FacetCounts {
     source_provider: {},
     installation_type: {},
     site_id: {},
+    zone: {},
+    conf_type: {},
     openshift_state: {},
     health: {},
     reason: {},
@@ -359,6 +373,8 @@ export function facetCounts(rows: ServerRow[]): FacetCounts {
     if (row.source_provider) count(facets.source_provider, row.source_provider);
     count(facets.installation_type, row.installation_type);
     count(facets.site_id, row.site_id ?? UNASSIGNED_SITE_ID);
+    count(facets.zone, row.zone ?? UNASSIGNED_SITE_ID);
+    count(facets.conf_type, row.conf_type ?? UNASSIGNED_SITE_ID);
     count(facets.openshift_state, row.openshift_state);
     count(facets.health, row.health);
     for (const key of new Set(row.health_reasons.map((r) => r.policy_key)))
@@ -376,6 +392,8 @@ const DIMENSIONS = [
   ["server_type", "server_type"],
   ["source_provider", "source_provider"],
   ["site_id", "site_id"],
+  ["zone", "zone"],
+  ["conf_type", "conf_type"],
   ["installation_type", "installation_type"],
   ["openshift_state", "openshift_state"],
   ["health", "health"],

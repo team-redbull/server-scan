@@ -285,6 +285,35 @@ describe("describeEvent", () => {
     expect(a({})).toBe("ACI leaf ports changed");
   });
 
+  it("describes a zone and a conf type change", () => {
+    const zone = (data: Record<string, unknown>) =>
+      describeEvent({ ...ev("SERVER_ZONE_CHANGED"), data });
+    expect(zone({ before: null, after: "az1" })).toBe("Zone none -> az1");
+    expect(zone({ before: "az1", after: "az3" })).toBe("Zone az1 -> az3");
+    expect(zone({ before: "az3", after: null })).toBe("Zone cleared (was az3)");
+    const conf = (data: Record<string, unknown>) =>
+      describeEvent({ ...ev("SERVER_CONF_TYPE_CHANGED"), data });
+    expect(conf({ before: "c206", after: "c2.1", override: "c2.1" })).toBe(
+      "Conf type c206 -> c2.1 (set by an admin)",
+    );
+    expect(conf({ before: "c2.1", after: "c206", override: null })).toBe(
+      "Conf type override removed (now c206, from the name)",
+    );
+  });
+
+  it("describes a switch pair's zone being set and removed", () => {
+    const set = describeEvent({
+      ...ev("SWITCH_PAIR_ZONE_SET"),
+      data: { switches: ["leaf-1140", "leaf-1141"], before: null, after: "az1" },
+    });
+    expect(set).toBe("Switches leaf-1140 + leaf-1141: zone none -> az1");
+    const removed = describeEvent({
+      ...ev("SWITCH_PAIR_ZONE_REMOVED"),
+      data: { switches: ["leaf-1140", "leaf-1141"], before: "az1" },
+    });
+    expect(removed).toBe("Switches leaf-1140 + leaf-1141: zone removed (was az1)");
+  });
+
   it("covers every written type", () => {
     for (const t of WRITTEN_EVENT_TYPES) {
       expect(describeEvent(ev(t))).not.toBe(t);

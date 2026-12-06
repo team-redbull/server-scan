@@ -160,6 +160,7 @@ class TestParse:
         "body",
         [
             b"not xml at all",
+            '<IPMI><SYSTEM SN="X"/></IPMI>'.encode("utf-16"),
             b"<IPMI><BIOS/></IPMI>",
             b'<html><SYSTEM SN="X"/></html>',
             b'<!DOCTYPE x [<!ENTITY a "b">]><IPMI><SYSTEM SN="&a;"/></IPMI>',

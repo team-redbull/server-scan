@@ -85,6 +85,11 @@ everything with `docker compose down` (or `scripts/dev-up.sh down`) when done.
 - **Maintenance and reservation.** An operator can pause a server with a reason. A caller can take
   a time-limited install lock on it
   ([ADR-0035](docs/adr/0035-install-reservation-lock.md)).
+- **Zone and conf type.** An admin sets a server's zone (`az1`/`az2`/`az3`) and, when the name does not say it,
+  its conf type (`c203`, `c2.1`) through the API; otherwise the conf type is read from the name. Both are filters
+  in the API and the inventory ([ADR-0074](docs/adr/0074-server-zone-and-conf-type.md)). A pair of switches (two
+  ACI leaves or fabric interconnects) has a zone too, looked up with `GET /api/v1/switch-pairs/zone` and set by an admin
+  ([ADR-0075](docs/adr/0075-switch-pair-zone.md)).
 - **Warranty.** Each physical server's warranty end date is copied from the operator's warranty
   collection (`INVENTORY_WARRANTY_*`, Helm `warranty.*`): looked up when a server is created, on
   "Fetch now" and by a monthly sync. The UI shows Expired / Expiring soon (90 days) / Active and
@@ -105,7 +110,7 @@ everything with `docker compose down` (or `scripts/dev-up.sh down`) when done.
 | Page | Shows |
 |---|---|
 | **Sites** (`/`) | Per-site cards: totals, a health bar, physical/VM and vendor mix (each row links into the inventory), installation types, available vs installed. |
-| **Servers** (`/servers`) | The whole fleet, filtered, sorted (by name, model, BMC address and more; a search for an address lists in address order) and searched in the browser; fixed column widths; maintenance switch; sidebar filters by MCE and cluster; a Reason filter (most servers first) and a separate Warranty filter. Click a row for the detail page: hardware, NICs, BMC link, health reasons, warranty, history. |
+| **Servers** (`/servers`) | The whole fleet, filtered, sorted (by name, model, BMC address and more; a search for an address lists in address order) and searched in the browser; fixed column widths; maintenance switch; sidebar filters by MCE and cluster; a Reason filter (most servers first), Zone and Conf type filters and a separate Warranty filter. Click a row for the detail page: hardware, NICs, BMC link, health reasons, warranty, history. |
 | **Clusters** (`/clusters`) | Admin only. The OpenShift and MCE membership jobs: count, type and status filters, name search, most servers held first; decommission a destroyed cluster ([ADR-0067](docs/adr/0067-decommission-a-destroyed-cluster.md)). |
 | **Confs** (`/confs`) | Server configurations (specs), read from the `confs` collection; search, expand a row for the full spec. Read-only ([ADR-0061](docs/adr/0061-confs.md)). |
 | **Events** (`/events`) | The audit trail, filterable by type, server, user and time range. |
