@@ -496,9 +496,10 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-12-02 — `Conf.rack_units`, an optional height in U (ADR-0061 added 2026-12-02).**
-Moved to `docs/notes/session-log.md`: the eight live-editable ACI job knobs (PR #53).
+**2026-12-06 — `smbios_serial`: the ATEN CGI serial for iLO4-class standalone BMCs (ADR-0016 update 2026-12-06).**
+Moved to `docs/notes/session-log.md`: `Conf.rack_units` (PR #54).
 
-**Branch `feat/conf-rack-units`** (stacked on PR #53). `Conf.rack_units: int | None = None`: absent or `null` loads fine and is
-never `unreadable`; the writer must store it. `/confs` has a Size column (`2U`), a Height line under Identity and searches by
-it; the fake confs store it by model. No server link: a conf is still not tied to a server.
+**Branch `feat/aten-smbios-serial`.** `smbios_serial = true` in the redfish inventory (host/group/defaults, off by default) makes
+`aten.py` read `SYSTEM/@SN` from `/cgi/ipmi.cgi` and `mapping._resolve_serial` prefer it; any failure only warns. It also names the
+failure stub. **Turning it on mints new documents: 27 old ones (25 `hp` board-`Version` serials + 2 serial-less stubs) are the
+operator's to delete by id after the first flagged run.** Not covered: the BMC's concurrent-session ceiling (never probed).

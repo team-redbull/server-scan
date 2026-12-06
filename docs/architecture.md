@@ -1662,6 +1662,11 @@ naming what to fix. Failing closed matters more than it looks — a
 typo'd group name that fell through to the default credential would send
 a shared service account to a machine it was never meant for.
 
+*A serial can come from outside Redfish.* On ATEN-based iLO4-class BMCs Redfish reports the SMBIOS *Version*
+string as `SerialNumber`, so a host opted in with `smbios_serial = true` also reads the real one from the
+BMC's legacy CGI API (`aten.py`, one login per host, no retries). It wins over the Redfish chain in
+`mapping._resolve_serial`, and any failure falls back to Redfish's with a warning (ADR-0016, 2026-12-06).
+
 *Cost is per server.* A UCS Central run costs ~11 round trips for the
 whole Cisco fleet; this costs ~25 against each BMC, on embedded hardware
 that degrades when polled. Bounded fleet concurrency, a per-host

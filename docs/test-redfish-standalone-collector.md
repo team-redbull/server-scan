@@ -54,6 +54,15 @@ host = "192.0.2.41"
 name = "ocp4-prod-tlv-infra-01"
 ```
 
+Opt in a group of ATEN-based iLO4-class BMCs, whose Redfish `SerialNumber` is the wrong string, to the CGI
+serial (ADR-0016, 2026-12-06). Off by default; each flagged host then mints a **new** document, so enable one
+host first and delete the old documents afterwards:
+
+```toml
+[groups.hp-standalone-ilo4]
+smbios_serial = true
+```
+
 **The two things worth knowing up front:**
 
 **`host` is a bare address.** No `https://`, no path, no `user:pass@`.

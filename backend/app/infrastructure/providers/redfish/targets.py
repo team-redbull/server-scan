@@ -65,6 +65,8 @@ class RedfishTarget:
             system store.
         name (str | None): Operator-supplied server name, preferred over
             whatever the BMC reports. See the module docstring's ADR.
+        smbios_serial (bool): Read the chassis serial from the ATEN CGI API
+            and let it win over Redfish's (ADR-0016, 2026-12-06). Off by default.
     """
 
     host: str
@@ -74,6 +76,7 @@ class RedfishTarget:
     verify_tls_reason: str | None
     ca_bundle: str | None
     name: str | None
+    smbios_serial: bool = False
 
     @property
     def base_url(self) -> str:
@@ -331,6 +334,13 @@ def load_targets(
                     "visible in review."
                 )
 
+            smbios_serial = _setting(entry, group, defaults, "smbios_serial")
+            if smbios_serial is not None and not isinstance(smbios_serial, bool):
+                raise InventoryError(
+                    f"{path}: host {host!r} has `smbios_serial = {smbios_serial!r}`; "
+                    "it must be true or false."
+                )
+
             port = _setting(entry, group, defaults, "port")
             targets.append(
                 RedfishTarget(
@@ -341,6 +351,7 @@ def load_targets(
                     verify_tls_reason=str(reason) if reason else None,
                     ca_bundle=_setting(entry, group, defaults, "ca_bundle") or ca_bundle,
                     name=str(entry["name"]) if entry.get("name") else None,
+                    smbios_serial=bool(smbios_serial),
                 )
             )
 

@@ -24,10 +24,14 @@ from __future__ import annotations
 
 from typing import Any
 
+import structlog
+
 from app.domain.enums import HealthSeverity, MediaType, Vendor
 from app.domain.ports.provider import ProviderNic, ProviderServer
 from app.domain.services.normalize import is_placeholder_serial
 from app.infrastructure.providers.redfish.raid import hpe_raid_type
+
+logger = structlog.get_logger(__name__)
 
 _MIB = 1024**2
 _GIB = 1024**3
@@ -1156,6 +1160,7 @@ def system_to_provider_server(
     gpu_environment_by_processor: dict[str, dict[str, Any]] | None = None,
     extra_gpus: tuple[dict[str, object], ...] = (),
     chassis: dict[str, Any] | None = None,
+    smbios_serial: str | None = None,
 ) -> ProviderServer:
     """
     Convert one `ComputerSystem` and its sub-resources into a `ProviderServer`.
@@ -1194,6 +1199,8 @@ def system_to_provider_server(
             fetched, used as a fallback for a blank `Model` or
             `SerialNumber` — or None when neither needed it or it was
             unread.
+        smbios_serial (str | None): The ATEN CGI chassis serial, which wins over
+            every Redfish source when non-blank; None leaves the chain untouched.
 
     Returns:
         ProviderServer: The vendor-neutral DTO the ingest pipeline
@@ -1220,9 +1227,7 @@ def system_to_provider_server(
         vendor=vendor.value,
         name=override_name or _server_name(system),
         model=_model(system, chassis),
-        serial=_dell_serial(system)
-        or _clean_serial(system.get("SerialNumber"))
-        or _chassis_serial(chassis),
+        serial=_resolve_serial(system, chassis, smbios_serial, host),
         system_uuid=system.get("UUID") or None,
         nic_macs=macs_from_interfaces(interfaces),
         nics=nics_from_interfaces(interfaces),
@@ -1268,6 +1273,37 @@ def _model(system: dict[str, Any], chassis: dict[str, Any] | None) -> str | None
         return None
     name = chassis.get("ProductName")
     return name.strip() if isinstance(name, str) and name.strip() else None
+
+
+def _resolve_serial(
+    system: dict[str, Any],
+    chassis: dict[str, Any] | None,
+    smbios_serial: str | None,
+    host: str,
+) -> str | None:
+    """
+    Pick a server's serial: the ATEN CGI one, else Dell's NodeID, System, Chassis.
+
+    Args:
+        system (dict[str, Any]): The `ComputerSystem` resource.
+        chassis (dict[str, Any] | None): The fetched chassis, if any.
+        smbios_serial (str | None): The CGI serial, or None when not read.
+        host (str): The BMC, for the override log line.
+
+    Returns:
+        str | None: The serial, None when no source has one.
+    """
+    chain = (
+        _dell_serial(system)
+        or _clean_serial(system.get("SerialNumber"))
+        or _chassis_serial(chassis)
+    )
+    cgi = _clean_serial(smbios_serial)
+    if cgi is None:
+        return chain
+    if cgi != chain:
+        logger.info("redfish.smbios_serial_override", host=host, redfish=chain, smbios=cgi)
+    return cgi
 
 
 def _chassis_serial(chassis: dict[str, Any] | None) -> str | None:

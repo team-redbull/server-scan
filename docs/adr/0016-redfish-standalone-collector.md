@@ -1322,3 +1322,48 @@ an earlier run found GPUs only that way; UCS and Redfish counts of `0` overwriti
 from an empty `deviceSlots`. Tests: `test_ingest_partial_reads.py` (removed vs unread, per field) and one case
 per provider above.
 
+## Update (2026-12-06): the ATEN CGI serial, for iLO4-class boards that report the wrong one
+
+**Problem (live, 27-host iLO4-class group).** Some standalone BMCs are ATEN/Supermicro designs rebranded by
+another vendor (Supermicro SYS-1029GQ-TVRT sold as an HPE Apollo sx40). Their firmware (RedfishVersion 1.0.1,
+`Base.1.0.0` errors, empty `Oem`) maps the SMBIOS type-1 *Version* string (`S319084X8310292`) into
+`ComputerSystem.SerialNumber`. The real serial (type-1 *Serial Number*, `5UF913921L`) is in no Redfish
+resource (a crawl of all 657 URIs found none); it is only on the BMC's legacy CGI web API.
+
+**Decision.** `smbios_serial = true` in the inventory (host, group or `[defaults]`, through `_setting`; off by
+default, non-boolean fails the load) makes the collector read it from `aten.py` and let it win over the whole
+chain in `mapping._resolve_serial`. The collector never probes `/cgi/...` on a host that did not opt in: a
+foreign BMC would count it toward a lockout, and the auth-failure breaker is deliberately gone (2026-09-12).
+
+**The API, verified live 2026-12-06.**
+
+- `POST /cgi/login.cgi`, form fields **`name` and `pwd`** (others are silently ignored). Success is HTTP 200 with
+  *two* `Set-Cookie` headers, one expiring the old `SID` (empty value) and one setting the new 16-character
+  one; so the cookie jar cannot be trusted and `_fresh_sid` reads the headers. A rejected login is the login
+  page again, no fresh `SID`.
+- `POST /cgi/ipmi.cgi` with `SMBIOS_INFO.XML=(0,0)` answers `application/xml`; the serial is `SYSTEM/@SN`
+  of `<IPMI>`. Other attributes in the same document are space-padded (a DIMM `PN` has four trailing spaces),
+  so every value is stripped. Only `SYSTEM/SN` is read; BIOS, CPU, DIMM and PSU data stay Redfish's.
+- A dead session answers **200** with a 366-byte HTML redirect page, never 401/403: a bad session is a body
+  that is not `<IPMI><SYSTEM>`, not a status code.
+- `POST /cgi/logout.cgi` ends the session at once, but a bodiless POST gets **411**; send `Content-Length: 0`.
+  A new login does not evict an old session, so a missing logout leaks one live session per host per run.
+  The BMC's session ceiling was not probed (no session-list endpoint; do not fill sessions on a live fleet).
+- A non-ATEN BMC answers the login with any non-200 (a real iLO5: **405**, an AMI/lighttpd DGX: **404**) and
+  never mimics 200 plus `SID`, so "not ATEN" is "non-200, or no fresh `SID`".
+
+**Containment.** One login per host per run, only for a BMC with exactly one System (the serial belongs to the
+chassis, so a multi-System BMC would hand it to every System), inside the host's own budget, no retries. Any
+failure (rejected, 404/405, timeout, bad XML, an XML body declaring a DTD or entity) is a
+`redfish.smbios_serial_failed` WARNING and the Redfish serial applies; the host is collected as before and the
+run is not PARTIAL. The same serial names a `COLLECTION_ERROR` stub of a flagged host, or a mapping failure
+would re-create the old document. `get_one` takes the same path, so it matches on the new serial. A change from
+the Redfish serial logs one `redfish.smbios_serial_override` line. The XML is parsed with the standard library
+after refusing `<!DOCTYPE`/`<!ENTITY`, with a 256 KiB cap (`defusedxml` is not a dependency).
+
+**Consequence for the operator.** Correlation is `(vendor, serial_normalized)`, so a changed serial mints a
+**new** document and leaves the board-`Version` one behind. In the estate's group: 25 documents stored a
+distinct `Version` string (none shared, none of the new serials exists anywhere else, so nothing merges) and 2
+are serial-less unreachable stubs matched by BMC host, which stay too: **27 old documents to delete by id after
+the first flagged run**, once each new document is checked. No migration is written into the collector.
+Enable it for one host first.
