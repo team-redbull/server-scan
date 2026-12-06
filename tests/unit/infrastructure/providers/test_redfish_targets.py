@@ -197,3 +197,32 @@ def test_a_credential_never_prints_its_password(tmp_path: Path) -> None:
     rendered = repr(targets[0])
     assert "hunter2" not in rendered
     assert "***" in rendered
+
+
+class TestSmbiosSerial:
+    def test_defaults_to_off(self, tmp_path: Path) -> None:
+        assert _load(tmp_path, '[[hosts]]\nhost = "10.0.0.1"\n')[0].smbios_serial is False
+
+    def test_resolves_host_then_group_then_defaults(self, tmp_path: Path) -> None:
+        targets = _load(
+            tmp_path,
+            "[defaults]\nsmbios_serial = true\n\n"
+            "[groups.ilo5]\nsmbios_serial = false\n\n"
+            '[[hosts]]\nhost = "10.0.0.1"\n\n'
+            '[[hosts]]\nhost = "10.0.0.2"\ngroup = "ilo5"\n\n'
+            '[[hosts]]\nhost = "10.0.0.3"\ngroup = "ilo5"\nsmbios_serial = true\n',
+        )
+        assert [t.smbios_serial for t in targets] == [True, False, True]
+
+    def test_a_group_can_turn_it_on_for_all_its_hosts(self, tmp_path: Path) -> None:
+        targets = _load(
+            tmp_path,
+            "[groups.ilo4]\nsmbios_serial = true\n\n"
+            '[[hosts]]\nhost = "10.0.0.1"\ngroup = "ilo4"\n\n'
+            '[[hosts]]\nhost = "10.0.0.2"\n',
+        )
+        assert [t.smbios_serial for t in targets] == [True, False]
+
+    def test_a_non_boolean_fails_before_the_network(self, tmp_path: Path) -> None:
+        with pytest.raises(InventoryError, match="smbios_serial"):
+            _load(tmp_path, '[[hosts]]\nhost = "10.0.0.1"\nsmbios_serial = "yes"\n')

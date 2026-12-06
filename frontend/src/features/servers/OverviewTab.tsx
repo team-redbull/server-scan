@@ -115,6 +115,17 @@ export function OverviewTab({ server }: OverviewTabProps) {
           />
         )}
         <Field label="Site" value={server.site_id ?? "—"} />
+        <Field label="Zone" value={server.zone ?? "—"} />
+        <Field
+          label="Conf type"
+          value={
+            server.conf_type
+              ? server.conf_type_override
+                ? `${server.conf_type} (set by an admin)`
+                : server.conf_type
+              : "—"
+          }
+        />
         <Field
           label="Classification"
           value={<Badge>{server.classification.installation_type}</Badge>}

@@ -38,6 +38,13 @@ verify_tls = false
 # in review rather than invisible in a config file.
 verify_tls_reason = "lab BMCs keep factory certificates; not on the production management VLAN"
 
+# ATEN-based iLO4-class BMCs report the SMBIOS *Version* string as their Redfish
+# SerialNumber. `smbios_serial = true` reads the real one from the BMC's CGI API
+# (ADR-0016, 2026-12-06). Off by default, and each host it is turned on for mints a
+# NEW document (the old one stays until deleted), so try one host first.
+[groups.hp-standalone-ilo4]
+smbios_serial = true
+
 # --- Hosts -------------------------------------------------------------
 #
 # Credential resolution, first match wins:

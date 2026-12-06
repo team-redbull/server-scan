@@ -66,6 +66,9 @@ export function siteOptions(
   }));
 }
 
+/** The zones an admin can set (ADR-0074); keep in step with `ZONES` in `value_objects/placement.py`. */
+export const ZONES: readonly string[] = ["az1", "az2", "az3"];
+
 export const VENDORS: readonly Vendor[] = ["dell", "cisco", "hp", "standalone", "kubevirt"];
 
 const VENDOR_LABELS: Record<string, string> = {

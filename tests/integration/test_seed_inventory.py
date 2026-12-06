@@ -48,3 +48,38 @@ async def test_seeding_writes_the_fake_confs_and_a_reseed_replaces_them(
         await mongo_holder.db[CONFS_COLLECTION].count_documents({"server_count": {"$exists": True}})
         == 0
     )
+
+
+async def test_seeding_gives_zones_and_conf_types_every_state_the_ui_draws(
+    mongo_holder: MongoClientHolder,
+) -> None:
+    """Zones set and unset, a conf type read from the name, and an admin override (ADR-0074)."""
+    await seed_inventory._run(count=400, seed=7)
+
+    docs = (
+        await mongo_holder.db["servers"]
+        .find({}, {"zone": 1, "conf_type": 1, "name": 1})
+        .to_list(None)
+    )
+    zones = {doc.get("zone") for doc in docs}
+    assert zones - {None} == {"az1", "az2", "az3"}
+    assert None in zones
+    conf_types = {doc.get("conf_type") for doc in docs}
+    assert {"c2", "c206", "c2.1", "c203"} <= conf_types
+    assert "c300" in conf_types
+    assert None in conf_types
+
+
+async def test_seeding_maps_each_leaf_pair_to_a_zone_and_a_reseed_adds_none(
+    mongo_holder: MongoClientHolder,
+) -> None:
+    """Every pair of leaves a seeded server sits on has a zone, found in either order (ADR-0075)."""
+    await seed_inventory._run(count=200, seed=7)
+    collection = mongo_holder.db["switch_pair_zones"]
+    docs = await collection.find({}).to_list(None)
+    assert docs
+    assert {doc["zone"] for doc in docs} <= {"az1", "az2", "az3"}
+    assert all(doc["switches"] == sorted(doc["switches"]) for doc in docs)
+
+    await seed_inventory._run(count=200, seed=7)
+    assert await collection.count_documents({}) == len(docs)

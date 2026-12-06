@@ -15,7 +15,9 @@ import {
   SERVER_TYPES,
   siteOptions,
   SOURCE_PROVIDERS,
+  UNASSIGNED_SITE_ID,
   VENDORS,
+  ZONES,
 } from "@/api/sites";
 import { useLocalToday, useServerRowsQuery } from "@/features/inventory/hooks";
 import {
@@ -85,6 +87,40 @@ function FilterField({
   );
 }
 
+/** A value's text in a dropdown or chip: "unassigned" reads "Unassigned". */
+function optionLabel(value: string): string {
+  return value === UNASSIGNED_SITE_ID ? "Unassigned" : value;
+}
+
+/**
+ * Dropdown options for a value-or-unassigned dimension: every known value, then "Unassigned".
+ *
+ * Args:
+ *   values (string[]): The known values, in the order to show them.
+ *   counts (Record<string, number> | undefined): Rows per value; undefined while loading.
+ *   selected (string[]): Ticked values, kept visible even if no row carries them now.
+ *
+ * Returns:
+ *   { value: string; label: string; count: number | undefined }[]: The options.
+ */
+function optionChoices(
+  values: string[],
+  counts: Record<string, number> | undefined,
+  selected: string[],
+): { value: string; label: string; count: number | undefined }[] {
+  const known = [
+    ...new Set([
+      ...values,
+      ...selected.filter((v) => v !== UNASSIGNED_SITE_ID),
+    ]),
+  ];
+  return [...known, UNASSIGNED_SITE_ID].map((value) => ({
+    value,
+    label: optionLabel(value),
+    count: counts ? (counts[value] ?? 0) : undefined,
+  }));
+}
+
 /** The inventory table. All filter and pagination state lives in the URL,
  * so refresh and back both land where the user was — a project requirement.
  * The fleet arrives whole and is filtered, sorted and paged here (ADR-0033). */
@@ -123,6 +159,11 @@ export function InventoryPage() {
     [searchParams],
   );
   const siteIds = useMemo(() => searchParams.getAll("site_id"), [searchParams]);
+  const zoneSel = useMemo(() => searchParams.getAll("zone"), [searchParams]);
+  const confTypeSel = useMemo(
+    () => searchParams.getAll("conf_type"),
+    [searchParams],
+  );
   const installationTypes = useMemo(
     () => searchParams.getAll("installation_type"),
     [searchParams],
@@ -179,6 +220,8 @@ export function InventoryPage() {
     if (vendors.length) next.vendor = vendors;
     if (serverTypes.length) next.server_type = serverTypes;
     if (siteIds.length) next.site_id = siteIds;
+    if (zoneSel.length) next.zone = zoneSel;
+    if (confTypeSel.length) next.conf_type = confTypeSel;
     if (sourceProviders.length) next.source_provider = sourceProviders;
     if (installationTypes.length) next.installation_type = installationTypes;
     if (openshiftStates.length) next.openshift_state = openshiftStates;
@@ -199,6 +242,8 @@ export function InventoryPage() {
     vendors,
     serverTypes,
     siteIds,
+    zoneSel,
+    confTypeSel,
     sourceProviders,
     installationTypes,
     openshiftStates,
@@ -242,6 +287,29 @@ export function InventoryPage() {
   const facets = useMemo(
     () => (data ? dropdownFacetCounts(data.items, filters) : undefined),
     [data, filters],
+  );
+  /* The distinct values are scanned over the whole fleet, so only when the rows change. Zones:
+     the configured list, then any other the fleet carries. Conf types: read off the fleet
+     (a new one appears with its first server), in natural order. */
+  const zonesInFleet = useMemo(() => {
+    const extra = new Set<string>();
+    for (const row of data?.items ?? [])
+      if (row.zone && !ZONES.includes(row.zone)) extra.add(row.zone);
+    return [...ZONES, ...[...extra].sort()];
+  }, [data]);
+  const confTypesInFleet = useMemo(() => {
+    const seen = new Set<string>();
+    for (const row of data?.items ?? [])
+      if (row.conf_type) seen.add(row.conf_type);
+    return [...seen].sort((a, b) =>
+      a.localeCompare(b, "en", { numeric: true }),
+    );
+  }, [data]);
+  const zoneChoices = optionChoices(zonesInFleet, facets?.zone, zoneSel);
+  const confTypeChoices = optionChoices(
+    confTypesInFleet,
+    facets?.conf_type,
+    confTypeSel,
   );
   const warrantyChoices = (Object.keys(WARRANTY_LABELS) as WarrantyStatus[])
     .map((status) => ({
@@ -394,6 +462,18 @@ export function InventoryPage() {
       label: `Site ${sites.find((s) => s.value === id)?.label ?? id}`,
       value: id,
     });
+  for (const z of zoneSel)
+    activeFilters.push({
+      key: "zone",
+      label: `Zone ${optionLabel(z)}`,
+      value: z,
+    });
+  for (const c of confTypeSel)
+    activeFilters.push({
+      key: "conf_type",
+      label: `Conf type ${optionLabel(c)}`,
+      value: c,
+    });
   for (const p of sourceProviders)
     activeFilters.push({
       key: "source_provider",
@@ -461,6 +541,8 @@ export function InventoryPage() {
       vendor: null,
       server_type: null,
       site_id: null,
+      zone: null,
+      conf_type: null,
       source_provider: null,
       installation_type: null,
       openshift_state: null,
@@ -623,6 +705,40 @@ export function InventoryPage() {
                     }}
                     onClear={() => {
                       updateFilters({ site_id: null });
+                    }}
+                  />
+                </FilterField>
+
+                <FilterField id="filter-zone" label="Zone">
+                  <MultiSelect
+                    id="filter-zone"
+                    label="Zone"
+                    className={FIELD_CLASS}
+                    allLabel={allLabel()}
+                    selected={zoneSel}
+                    options={zoneChoices}
+                    onToggle={(value) => {
+                      toggleMulti("zone", value);
+                    }}
+                    onClear={() => {
+                      updateFilters({ zone: null });
+                    }}
+                  />
+                </FilterField>
+
+                <FilterField id="filter-conf-type" label="Conf type">
+                  <MultiSelect
+                    id="filter-conf-type"
+                    label="Conf type"
+                    className={FIELD_CLASS}
+                    allLabel={allLabel()}
+                    selected={confTypeSel}
+                    options={confTypeChoices}
+                    onToggle={(value) => {
+                      toggleMulti("conf_type", value);
+                    }}
+                    onClear={() => {
+                      updateFilters({ conf_type: null });
                     }}
                   />
                 </FilterField>

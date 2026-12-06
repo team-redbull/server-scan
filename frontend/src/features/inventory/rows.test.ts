@@ -21,6 +21,8 @@ function row(overrides: Partial<ServerRow> = {}): ServerRow {
     server_type: "physical",
     model: "R760",
     site_id: "tlv",
+    zone: null,
+    conf_type: null,
     source_provider: "OPENMANAGE",
     installation_type: "UPI",
     health: "HEALTHY",
@@ -267,6 +269,46 @@ describe("filterRows", () => {
       filterRows(FLEET, { site_id: ["unassigned"] }).map((r) => r.name),
     ).toEqual(["srv-2"]);
     expect(filterRows(FLEET, { site_id: ["tlv"] })).toHaveLength(2);
+  });
+
+  it("filters by zone and conf type, with unassigned for none set", () => {
+    const fleet = [
+      row({ name: "a", zone: "az1", conf_type: "c2" }),
+      row({ name: "b", zone: "az2", conf_type: "c2.1" }),
+      row({ name: "c", zone: null, conf_type: null }),
+      row({ name: "d", zone: "az1", conf_type: "c206" }),
+    ];
+    const names = (f: Parameters<typeof filterRows>[1]) =>
+      filterRows(fleet, f).map((r) => r.name);
+    expect(names({ zone: ["az1"] })).toEqual(["a", "d"]);
+    expect(names({ zone: ["az1", "az2"] })).toEqual(["a", "b", "d"]);
+    expect(names({ zone: ["unassigned"] })).toEqual(["c"]);
+    expect(names({ conf_type: ["c2.1"] })).toEqual(["b"]);
+    expect(names({ conf_type: ["c2", "unassigned"] })).toEqual(["a", "c"]);
+    expect(names({ zone: ["az1"], conf_type: ["c206"] })).toEqual(["d"]);
+  });
+
+  it("counts zones and conf types, each over the rows the other filters leave", () => {
+    const fleet = [
+      row({ name: "a", zone: "az1", conf_type: "c2" }),
+      row({ name: "b", zone: "az2", conf_type: "c2" }),
+      row({ name: "c", zone: null, conf_type: null }),
+    ];
+    const all = facetCounts(fleet);
+    expect(all.zone).toEqual({ az1: 1, az2: 1, unassigned: 1 });
+    expect(all.conf_type).toEqual({ c2: 2, unassigned: 1 });
+    const ticked = dropdownFacetCounts(fleet, { zone: ["az1"] });
+    expect(ticked.zone).toEqual({ az1: 1, az2: 1, unassigned: 1 });
+    expect(ticked.conf_type).toEqual({ c2: 1 });
+  });
+
+  it("searches by conf type and zone", () => {
+    const fleet = [
+      row({ name: "x", conf_type: "c2.1" }),
+      row({ name: "y", zone: "az3" }),
+    ];
+    expect(searchRows(fleet, "c2.1").map((r) => r.name)).toEqual(["x"]);
+    expect(searchRows(fleet, "az3").map((r) => r.name)).toEqual(["y"]);
   });
 
   it("keeps every row sharing a name with another row, and only those", () => {
@@ -782,5 +824,22 @@ describe("the install lock", () => {
       },
     });
     expect(filterRows([expired], { reserved: true })).toEqual([]);
+  });
+});
+
+describe("zone and conf type dropdown counts with another filter active", () => {
+  it("counts each over the rows the other filters leave, unassigned included", () => {
+    const fleet = [
+      row({ name: "a", zone: "az1", conf_type: "c2", vendor: "dell" }),
+      row({ name: "b", zone: "az2", conf_type: "c2.1", vendor: "cisco" }),
+      row({ name: "c", zone: null, conf_type: null, vendor: "dell" }),
+    ];
+    const counts = dropdownFacetCounts(fleet, {
+      vendor: ["dell"],
+      conf_type: ["c2"],
+    });
+    expect(counts.zone).toEqual({ az1: 1 });
+    expect(counts.conf_type).toEqual({ c2: 1, unassigned: 1 });
+    expect(counts.total).toBe(1);
   });
 });

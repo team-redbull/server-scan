@@ -1,6 +1,6 @@
 ---
 name: server-scan-api
-description: Queries the Server Scan REST API to answer questions about the bare-metal server fleet - list or count servers by vendor, site, health, role, OpenShift cluster or availability, look up one server, read audit events, site overviews, health policies, server configurations (confs, the hardware specs) and warranty end dates. Use whenever the user asks for servers ("all Dell servers in bat yam", "which servers are available", "what changed on server-12", "how many critical servers per site") or mentions Server Scan, the inventory API, or the fleet.
+description: Queries the Server Scan REST API to answer questions about the bare-metal server fleet - list or count servers by vendor, site, zone, conf type, the zone of a pair of switches (leaves or FIs), health, role, OpenShift cluster or availability, look up one server, read audit events, site overviews, health policies, server configurations (confs, the hardware specs) and warranty end dates. Use whenever the user asks for servers ("all Dell servers in bat yam", "which servers are available", "what changed on server-12", "how many critical servers per site", "servers in az1", "all c206 servers") or mentions Server Scan, the inventory API, or the fleet.
 when_to_use: Also for questions about a server's BMC address, MACs, maintenance state, cluster membership or why its health changed.
 allowed-tools: Bash(curl *) Bash(jq *)
 ---
@@ -34,7 +34,7 @@ Each Bash call starts a fresh shell, so begin every command with the two variabl
 and the `api()` line; the recipes below assume them.
 
 The auditor token is read-only and, unlike the viewer token, may read the audit trail (the
-events endpoints). Stay on GET: the write endpoints (maintenance, reservation, reclassify, health recalculate, refresh, delete, cluster decommission) need
+events endpoints). Stay on GET: the write endpoints (maintenance, reservation, reclassify, health recalculate, refresh, delete, zone, conf type, switch-pair zone, cluster decommission) need
 the admin token (so does `/api/v1/jobs`, which starts and reads collector Jobs), and you only use them when the user explicitly asks. If this holds a viewer
 token, everything works except events, which answer `403`.
 
@@ -42,7 +42,8 @@ token, everything works except events, which answer `403`.
 
 | The user wants | Call |
 |---|---|
-| Servers matching vendor / site / health / role / cluster | `GET /api/v1/servers` with filters (below) |
+| Servers matching vendor / site / zone / conf type / health / role / cluster | `GET /api/v1/servers` with filters (below); zone is `az1`-`az3`, conf type like `c206` or `c2.1`, both accept `unassigned` |
+| The zone of a pair of switches (two leaves or FIs, any order) | `GET /api/v1/switch-pairs/zone?switch=leaf-1140&switch=leaf-1141`: `{switches, zone}`, or `404` when nobody mapped that pair |
 | Free-text find by part of a name, serial or model | `GET /api/v1/servers?search=<text>` |
 | Servers on a leaf switch or switch-port MAC (Dell) | `GET /api/v1/servers?search=leaf-625` (or the MAC) |
 | Counts or group-bys across the whole fleet (per site, per health) | `GET /api/v1/sites` first; for anything else `GET /api/v1/servers/rows`, then `jq` |
@@ -56,9 +57,10 @@ token, everything works except events, which answer `403`.
 | Why a health verdict exists | `GET /api/v1/health-policies`, `GET /api/v1/classification-rules` |
 
 `/api/v1/servers` filters are plain query parameters, combined with AND. The accepted
-keys are exactly: `site_id`, `vendor`, `manager_id`, `installation_type`, `health_overall`,
-`maintenance` (true/false), `source_provider`, `openshift_state`, `cluster_name`, and
-`stale` (true/false). Any other key returns `400 UNKNOWN_FILTER` listing the allowed ones, so
+keys are exactly: `site_id`, `zone` (`az1`/`az2`/`az3`), `conf_type` (e.g. `c203`, `c2.1`), `vendor`,
+`manager_id`, `installation_type`, `health_overall`, `maintenance` (true/false), `source_provider`,
+`openshift_state`, `cluster_name`, and `stale` (true/false). `zone` and `conf_type` also take
+`unassigned` for servers with none set. Any other key returns `400 UNKNOWN_FILTER` listing the allowed ones, so
 a wrong guess is cheap - but do not invent filters; use `/servers/rows` + `jq` for anything
 else (model, MCE, MAC, BMC host, reachability).
 

@@ -183,3 +183,12 @@ BOSS/BOSS-S2, NVMe-only, HBA-only, PERC with only RAID 5). Standalone Redfish: 5
 10% ABSENT, 40% UNKNOWN (AMI/DGX-style software RAID, a BMC with no storage schema). UCS Central: ~85% PRESENT
 (80 points a healthy `mirror` virtual drive, 5 points a degraded one with a `missing` drive, so CRITICAL via `raid.drive_missing`, ADR-0068), 8% ABSENT (a RAID controller with none), 7% UNKNOWN (no RAID controller). Other
 collectors carry no verdict. The Grafana "Servers without RAID" stat reads the ABSENT ones.
+
+## Zones and conf types (ADR-0074)
+
+`tools.seed_inventory` gives about two thirds of the fleet a zone (`az1`/`az2`/`az3`, `fake.placement.zone_for`, deterministic by server
+id) in its second pass, as an admin would; the other third stays empty so the Unassigned bucket has data. Every third `upi`-shaped
+server name carries a conf token (`c2`, `c206`, `c2.1`, `c203`, picked by index, no random draw, so no other seeded figure moves) that
+`parse_conf_type` reads at ingest, and about 3 % get an override `c300` (`conf_type_override_for`) that differs from the name.
+
+`tools.seed_inventory` also maps every pair of leaves the seeded servers sit on to a zone in `switch_pair_zones` (`fake.placement.zone_for_pair`, ADR-0075), so `GET /switch-pairs/zone?switch=<leaf>&switch=<leaf>` answers for any seeded server's two leaves.

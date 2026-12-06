@@ -48,6 +48,8 @@ FILTER_FIELDS: dict[str, str] = {
     "source_provider": "source_provider",
     "openshift_state": "openshift.lifecycle_state",
     "cluster_name": "openshift.cluster_name",
+    "zone": "zone",
+    "conf_type": "conf_type",
 }
 
 SORT_FIELDS: dict[str, str] = {
@@ -139,7 +141,7 @@ def build_filter_query(
             )
         # Absence of a site is stored as null, so it has no spelling to
         # match on: `?site_id=unassigned` names the state instead.
-        if key == "site_id" and value == UNASSIGNED_SITE_ID:
+        if key in ("site_id", "zone", "conf_type") and value == UNASSIGNED_SITE_ID:
             query[FILTER_FIELDS[key]] = None
         else:
             query[FILTER_FIELDS[key]] = value

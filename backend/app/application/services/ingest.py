@@ -16,9 +16,10 @@ ingestion-owned (identity, hardware, network, connectivity, name/model,
 `source_provider`, `last_seen_at`). It never touches `tags` beyond what
 the provider reports, and never touches
 `maintenance`/`openshift`/`reservation`/`aci` at all (those belong to their own
-engines) — those four are always carried forward verbatim from the
-existing document on update, never reset to zero. `reservation` is the one
-where forgetting that is not a lost setting but a correctness bug: it is an
+engines) — those four, and an admin's `zone` and `conf_type_override` (ADR-0074), are
+always carried forward verbatim from the existing document on update, never reset to
+zero. `conf_type` is the one derived field: that override, else read from the name.
+`reservation` is the one where forgetting that is not a lost setting but a correctness bug: it is an
 install lock, so wiping it mid-install hands the same machine to a second
 cluster. `classification` and `health` are the one exception: when
 `classification_service`/`health_service` are supplied (see
@@ -109,6 +110,7 @@ from app.domain.services.search_tokens import build_search_tokens
 from app.domain.value_objects.bmc_address import parse_bmc_address
 from app.domain.value_objects.gpu_catalog import GpuCatalog
 from app.domain.value_objects.mac_address import normalize_mac
+from app.domain.value_objects.placement import parse_conf_type
 from app.domain.value_objects.site import SiteCatalog, parse_site_code
 from app.errors import ConflictError, NotFoundError, RevisionConflictError
 from app.utils.ids import new_id
@@ -1439,6 +1441,7 @@ class IngestService:
         else:
             site_from_bmc = self._sites.parse_bmc(bmc_parsed.host if bmc_parsed else None)
         site_id = site_from_bmc or site_from_name or site_from_dn
+        conf_type_override = existing.conf_type_override if existing is not None else None
 
         # A stub read nothing, so it must not bump `last_seen_at`; a server the
         # manager did read (OneView with a dead iLO) still advances it.
@@ -1481,6 +1484,9 @@ class IngestService:
             site_from_bmc=site_from_bmc,
             site_from_name=site_from_name,
             manager_id=ps.manager_id,
+            zone=existing.zone if existing is not None else None,
+            conf_type=conf_type_override or parse_conf_type(ps.name),
+            conf_type_override=conf_type_override,
             tags=list(ps.tags),
             source_provider=provider_type,
             last_seen_at=last_seen_at,

@@ -10,6 +10,8 @@ const COLUMNS: { header: string; value: (row: ServerRow) => string }[] = [
   { header: "Model", value: (r) => r.model ?? "" },
   { header: "Serial", value: (r) => r.serial ?? "" },
   { header: "SPT", value: (r) => r.profile_template_name ?? "" },
+  { header: "Zone", value: (r) => r.zone ?? "" },
+  { header: "Conf type", value: (r) => r.conf_type ?? "" },
   { header: "Installation", value: (r) => r.openshift_state },
   { header: "MCE", value: (r) => r.mce_name ?? "" },
   { header: "Cluster", value: (r) => r.cluster_name ?? "" },

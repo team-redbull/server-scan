@@ -8,6 +8,11 @@ is the narrative a session reads to pick up where the last one stopped.
 
 ---
 
+**2026-12-02 — `Conf.rack_units`, an optional height in U (ADR-0061 added 2026-12-02).**
+Shipped as PR #54 (merged). `Conf.rack_units: int | None = None`: absent or `null` loads fine and is
+never `unreadable`; the writer must store it. `/confs` has a Size column (`2U`), a Height line under Identity and searches by
+it; the fake confs store it by model. No server link: a conf is still not tied to a server.
+
 **2026-12-02 — eight ACI job knobs are Helm values and live-editable (ADR-0073 update 2026-12-02).**
 Moved to `docs/notes/session-log.md`: down NICs keep their data, the two Dell critical rules, the live ACI recheck (PR #52).
 

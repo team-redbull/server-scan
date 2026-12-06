@@ -522,7 +522,7 @@ collector does, and never call this platform's API.
 
 | Concept | Where it lives | The one-line version |
 |---|---|---|
-| **Domain model** | `domain/models` | `Server` composed of `identity`, `profile_template`, `hardware`, `network`, `connectivity`, `classification`, `health`, `maintenance`, `openshift`, `aci` (Dell, ADR-0073); plus `Site`, `Manager`, `ClassificationRule`, `HealthPolicy`, `AuditEvent`. `Vendor` is `dell`/`cisco`/`hp`/`standalone`/`kubevirt`; `InstallationType` is `HOSTED_CLUSTER`/`MCE`/`UPI`/`UNCLASSIFIED` |
+| **Domain model** | `domain/models` | `Server` composed of `identity`, `profile_template`, `hardware`, `network`, `connectivity`, `classification`, `health`, `maintenance`, `openshift`, `aci` (Dell, ADR-0073), `zone` and `conf_type` (ADR-0074); plus `Site`, `Manager`, `ClassificationRule`, `HealthPolicy`, `AuditEvent`. `Vendor` is `dell`/`cisco`/`hp`/`standalone`/`kubevirt`; `InstallationType` is `HOSTED_CLUSTER`/`MCE`/`UPI`/`UNCLASSIFIED` |
 | **Error handling** | `exception_handlers` | RFC 9457 Problem Details, extended with a stable `code`, `request_id` and structured `details` (ADR-0002) |
 | **Persistence rules** | `infrastructure/mongodb` | Datetimes stored as ISO 8601 **strings**; range/cursor queries must compare against that type (ADR-0006 — this caused a real silent-wrong-results bug) |
 | **Search** | `domain/services/search_tokens` | Anchored, escaped prefix match over a multikey-indexed token array; structurally incapable of ReDoS or an unanchored scan (ADR-0004). Tokens are word-boundary **suffixes**, so the anchored query still finds a fragment from the middle of a name — `cisco-m6` matches `ocp-cisco-m6-bat-yam-…` (ADR-0025) |
@@ -549,9 +549,10 @@ a stateless HMAC-signed session cookie, and two static API tokens for a
 machine caller like the BMH generator. `app.dependencies.
 get_current_actor` resolves the caller — the dev bypass, a bearer token,
 or the session cookie — and every router except `health`/`auth`/`metrics`
-requires one; `require_admin` additionally gates the eight mutation
+requires one; `require_admin` additionally gates the eleven mutation
 endpoints (maintenance, reservation, reclassify, health recalculate,
-`POST /servers/available` of ADR-0063, and the one-server refresh of ADR-0064).
+`POST /servers/available` of ADR-0063, the one-server refresh of ADR-0064, `DELETE /servers/{id}`,
+and the zone and conf-type PUTs of ADR-0074; the switch-pair zone PUT and DELETE of ADR-0075 are admin only too).
 
 **`auth.enabled` is still `false` by default** — no AD is reachable from
 this repo's own dev/test environment, so every existing install (and this
@@ -644,6 +645,8 @@ of it.
 | 0071 | A 5-minute `rename-fleet` CronJob (`tools.rename_fleet`, Helm `renamer.*`, `INVENTORY_RENAMER_*`) sends free, reachable, unreserved, out-of-maintenance Dell (OpenManage, by iDRAC IP) and Cisco (UCS Central, by profile name) servers whose name is not `ocp-c<conf_id><marker>-mtl-<site>-<serial>` and does not contain `renamer.job.skipNameContains` (default `-mce-,-seed-`) to the renamer service's batch routes; report-only (`dry_run`) by default; one `RENAME_REQUESTED` event per answered server, which is also the 24 h cooldown |
 | 0072 | `INVENTORY_BLOCKED_USERS` (Helm `auth.blockedUsers`, live-mounted) refuses listed users whatever list or group admits them: checked after the LDAP bind (403, `LOGIN_DENIED` role `BLOCKED`) and on every request (`get_current_actor`, `/auth/me`), so a blocked user's session and personal token stop at once |
 | 0073 | A weekly `aci-map` CronJob (`tools.collect_aci`, `server-scan` chart `aci`, off by default, `INVENTORY_ACI_*`) maps every Dell NIC to its Cisco ACI leaf port: iDRAC `DellSwitchConnections` with its own `aci.idracUsername` login, then BCS `/leaf_port_by_mac` (rate-limited, per-account pacing and rotation, waiting when every account is limited) and `/interface_info`; fabric only from `INVENTORY_ACI_SITE_FABRIC_MAP` (no probing); writes `Server.aci`, server by server (revision CAS, skip unchanged, `ACI_CHANGED` audited), then rebuilds search tokens and health; `/mac_location` for iDRACs with no switch view; hosted-cluster access ports CRITICAL (`network.not_trunk`); `/servers` search by leaf or MAC, credentials mounted as files and re-read while running, carried forward by ingest and re-read live by "Fetch now" and `/servers/available` only with `aci.liveRecheck`; down NICs keep their data; down iDRAC port and fewer than two NICs up are CRITICAL; Dell Connectivity tab shows it by leaf |
+| 0074 | `Server.zone` (`az1`/`az2`/`az3`, `ZONES`) is set only by an admin (`PUT /servers/{id}/zone`, carried forward by ingest); `Server.conf_type` (`c203`, `c2.1`) is read from the name on every ingest unless an admin overrides it (`PUT /servers/{id}/conf-type`, stored in `conf_type_override`); both audited, both `GET /servers` filters and inventory dropdowns, empty until set |
+| 0075 | A pair of switches (ACI leaves or fabric interconnects) maps to a zone in the `switch_pair_zones` collection, keyed by the two lowercased, sorted names: `GET /switch-pairs/zone?switch=a&switch=b` (any caller) answers the zone, an admin `PUT`s and `DELETE`s it, each audited; nothing derives a server's zone from it ([0075](adr/0075-switch-pair-zone.md)) |
 
 ---
 
@@ -744,6 +747,8 @@ go stale — treat its date as load-bearing.
 | **`ProviderServer`** | The vendor-neutral DTO a provider emits — flatter than the domain `Server`, already normalised, not yet correlated. |
 | **Manager type** | How a server is reached (`UCS_CENTRAL`, `INTERSIGHT`, `REDFISH_STANDALONE`, `KUBEVIRT`, …). Distinct from **vendor**, which is who built it. |
 | **`source_provider`** | Which collector found a given server. Filterable in the UI. |
+| **Zone**, **conf type** | A server's availability zone (`az1`/`az2`/`az3`, set only by an admin) and hardware configuration type (`c203`, `c2.1`; read from the name unless an admin overrides it). Both empty until set (ADR-0074). |
+| **Switch pair** | Two ACI leaves or fabric interconnects, in either order, mapped to a zone by an admin (ADR-0075). |
 | **Site** | A location, identified by a short code embedded in server hostnames (`ocp4-prod-**tlv**-infra-01`). Configured via `INVENTORY_SITES`. |
 | **Conf** | A server configuration (spec): model, CPU, memory, drives, GPUs and adapters. Read from the `confs` collection, which another system writes (ADR-0061). |
 | **Classification** | Deciding what a server *is* (`HOSTED_CLUSTER`, `MCE`, `UPI`, `UNCLASSIFIED`) from declarative rules. |

@@ -37,6 +37,7 @@ from app.domain.ports.provider import (
     ServerInventoryProvider,
 )
 from app.infrastructure.providers.redfish import raid
+from app.infrastructure.providers.redfish.aten import AtenSmbiosClient
 from app.infrastructure.providers.redfish.client import (
     RedfishAuthError,
     RedfishClient,
@@ -211,6 +212,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
         pcie_gpu_max_gpus: int = 16,
         pcie_gpu_models: dict[tuple[str, str], str] | None = None,
         client_factory: Callable[[RedfishTarget], Any] | None = None,
+        aten_factory: Callable[[RedfishTarget], Any] | None = None,
     ) -> None:
         """
         Build a collector for one inventory.
@@ -239,6 +241,8 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
                 None uses the built-in table alone.
             client_factory (Callable[[RedfishTarget], Any] | None): Test
                 seam returning a client for a target.
+            aten_factory (Callable[[RedfishTarget], Any] | None): Test seam
+                returning an ATEN CGI client for a target.
         """
         self._manager = manager
         self._targets = targets
@@ -259,6 +263,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
         self._auth_failures = 0
         self._finished_hosts: set[str] = set()
         self._client_factory: Callable[[RedfishTarget], Any] = client_factory or self._new_client
+        self._aten_factory: Callable[[RedfishTarget], Any] = aten_factory or self._new_aten_client
 
     def _new_client(self, target: RedfishTarget) -> RedfishClient:
         """
@@ -277,6 +282,53 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
             tls_min_version=self._tls_min_version,
             debug_http=self._debug_http,
         )
+
+    def _new_aten_client(self, target: RedfishTarget) -> AtenSmbiosClient:
+        """
+        Build an ATEN CGI client for one target.
+
+        Args:
+            target (RedfishTarget): The BMC to reach.
+
+        Returns:
+            AtenSmbiosClient: An unauthenticated client; entering it logs in.
+        """
+        return AtenSmbiosClient(
+            target=target,
+            connect_timeout=self._connect_timeout,
+            read_timeout=self._read_timeout,
+            tls_min_version=self._tls_min_version,
+        )
+
+    async def _smbios_serial(self, target: RedfishTarget, *, systems: int) -> str | None:
+        """
+        Read the chassis serial over the ATEN CGI API, once, never failing the host.
+
+        Args:
+            target (RedfishTarget): The BMC.
+            systems (int): How many Systems it exposes; the serial belongs to the
+                chassis, so only a lone System may take it.
+
+        Returns:
+            str | None: The serial, or None when the flag is off, the BMC has several
+                Systems, or the read failed (the Redfish chain then applies).
+        """
+        if not target.smbios_serial:
+            return None
+        if systems != 1:
+            _warn("redfish.smbios_serial_skipped", host=target.host, systems=systems)
+            return None
+        try:
+            async with self._aten_factory(target) as aten:
+                return await aten.smbios_serial()
+        except Exception as exc:
+            _warn(
+                "redfish.smbios_serial_failed",
+                host=target.host,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
+            return None
 
     async def health_check(self) -> None:
         """
@@ -593,6 +645,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
 
             _enter_system(systems[0])
             bmc_mac = await self._bmc_mac(client, systems[0])
+            smbios_serial = await self._smbios_serial(target, systems=len(systems))
             collected: list[ProviderServer] = []
 
             # Up front, so a tray is recognized before anything is mapped.
@@ -611,7 +664,12 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
                     if isinstance(exc, _HOST_LEVEL_ERRORS):
                         raise
                     stub = self._system_failure(
-                        target, system, exc, "reading its sub-resources", multi=len(systems) > 1
+                        target,
+                        system,
+                        exc,
+                        "reading its sub-resources",
+                        multi=len(systems) > 1,
+                        smbios_serial=smbios_serial,
                     )
                     early_failed = True
                     # Tray or host is unknown here: on a multi-system BMC the stub could be a
@@ -676,6 +734,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
                         gpu_environment,
                         bmc_mac,
                         extra_gpus,
+                        smbios_serial,
                     )
                     if early_failed:  # the failed sibling may be its GPU tray: GPUs are unread
                         mapped = dataclasses.replace(mapped, gpus=None)
@@ -684,7 +743,14 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
                     if isinstance(exc, _HOST_LEVEL_ERRORS):
                         raise
                     stage = "merging its GPU baseboard" if exc is merge_error else "mapping"
-                    stub = self._system_failure(target, system, exc, stage, multi=len(systems) > 1)
+                    stub = self._system_failure(
+                        target,
+                        system,
+                        exc,
+                        stage,
+                        multi=len(systems) > 1,
+                        smbios_serial=smbios_serial,
+                    )
                     if stub is not None:
                         collected.append(stub)
         return collected
@@ -699,6 +765,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
         gpu_environment: dict[str, Any],
         bmc_mac: str | None,
         extra_gpus: tuple[dict[str, object], ...],
+        smbios_serial: str | None = None,
     ) -> ProviderServer:
         """
         Read one `ComputerSystem`'s remaining sub-resources and map it.
@@ -712,6 +779,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
             gpu_environment (dict[str, Any]): Per-GPU `EnvironmentMetrics`.
             bmc_mac (str | None): The BMC's own MAC.
             extra_gpus (tuple[dict[str, object], ...]): GPUs merged from a baseboard tray.
+            smbios_serial (str | None): The ATEN CGI serial, when read.
 
         Returns:
             ProviderServer: The mapped server.
@@ -753,6 +821,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
             gpu_environment_by_processor=gpu_environment,
             extra_gpus=system_extra_gpus,
             chassis=await self._chassis_fallback(client, system),
+            smbios_serial=smbios_serial,
         )
         if mapped.serial is None:
             logger.warning(
@@ -768,7 +837,14 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
         return mapped
 
     def _system_failure(
-        self, target: RedfishTarget, system: object, exc: Exception, stage: str, *, multi: bool
+        self,
+        target: RedfishTarget,
+        system: object,
+        exc: Exception,
+        stage: str,
+        *,
+        multi: bool,
+        smbios_serial: str | None = None,
     ) -> ProviderServer | None:
         """
         Contain one System's failure so its siblings on the same BMC survive.
@@ -780,6 +856,8 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
             stage (str): What was being done.
             multi (bool): The BMC exposes several Systems, so a serial-less stub would be
                 matched by BMC host to the wrong one.
+            smbios_serial (str | None): The ATEN CGI serial, which names the stub too, or
+                the failed host would re-create the old document.
 
         Returns:
             ProviderServer | None: A `COLLECTION_ERROR` stub, `None` without a safe identity.
@@ -789,7 +867,9 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
         manufacturer = body.get("Manufacturer")
         try:
             vendor = vendor_from_manufacturer(manufacturer).value
-            serial = _dell_serial(body) or _clean_serial(body.get("SerialNumber"))
+            serial = _clean_serial(smbios_serial) or (
+                _dell_serial(body) or _clean_serial(body.get("SerialNumber"))
+            )
         except Exception:
             vendor, serial = Vendor.STANDALONE.value, None
         try:

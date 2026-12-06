@@ -38,6 +38,10 @@ const TYPE_TINT: [prefix: string, tint: string][] = [
   ["SERVER_RENAMED", "--tint-info"],
   ["RENAME_REQUESTED", "--tint-info"],
   ["ACI_CHANGED", "--tint-info"],
+  ["SERVER_ZONE_CHANGED", "--tint-info"],
+  ["SWITCH_PAIR_ZONE_SET", "--tint-info"],
+  ["SWITCH_PAIR_ZONE_REMOVED", "--tint-info"],
+  ["SERVER_CONF_TYPE_CHANGED", "--tint-info"],
   ["SERVER_CREATED", "--tint-healthy"],
 ];
 

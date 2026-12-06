@@ -87,6 +87,8 @@ class ServerSummary(BaseModel):
     server_type: ServerType
     model: str | None
     site_id: str | None
+    zone: str | None = None
+    conf_type: str | None = None
     manager_id: str | None
     source_provider: str | None
     classification: Classification
@@ -124,6 +126,8 @@ class ServerSummary(BaseModel):
             server_type=server_type_of(server.identity.vendor),
             model=server.model,
             site_id=server.site_id,
+            zone=server.zone,
+            conf_type=server.conf_type,
             manager_id=server.manager_id,
             source_provider=server.source_provider,
             classification=server.classification,
@@ -319,6 +323,8 @@ class ServerRow(BaseModel):
     server_type: ServerType
     model: str | None
     site_id: str | None
+    zone: str | None = None
+    conf_type: str | None = None
     source_provider: str | None
     installation_type: InstallationType
     health: HealthSeverity
@@ -366,6 +372,8 @@ class ServerRow(BaseModel):
             server_type=server_type_of(Vendor(doc["identity"]["vendor"])),
             model=doc.get("model"),
             site_id=doc.get("site_id"),
+            zone=doc.get("zone"),
+            conf_type=doc.get("conf_type"),
             source_provider=doc.get("source_provider"),
             installation_type=(doc.get("classification") or {}).get(
                 "installation_type", InstallationType.UNCLASSIFIED
@@ -473,6 +481,10 @@ class ServerDetail(BaseModel):
     aci: ServerAci | None = None
     warranty_expiring_days: int = 90
     site_id: str | None
+    zone: str | None = None
+    conf_type: str | None = None
+    # The admin's own value, so a client can tell it from one read off the name (ADR-0074).
+    conf_type_override: str | None = None
     manager_id: str | None
     tags: list[str]
     search_tokens: list[str]
@@ -542,6 +554,9 @@ class ServerDetail(BaseModel):
             aci=server.aci,
             warranty_expiring_days=warranty_expiring_days,
             site_id=server.site_id,
+            zone=server.zone,
+            conf_type=server.conf_type,
+            conf_type_override=server.conf_type_override,
             manager_id=server.manager_id,
             tags=server.tags,
             search_tokens=server.search_tokens,

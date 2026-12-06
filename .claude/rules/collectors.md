@@ -200,6 +200,12 @@ the global and filter on the override, silently.
   response — capped by `_MAX_REAUTHS` per `RedfishClient` instance, never
   raising `RedfishAuthError` for it; `_login`'s own 401 stays untouched
   and never retried (ADR-0016, 2026-09-17 update).
+- **`REDFISH_STANDALONE`'s `smbios_serial = true`** (ADR-0016, 2026-12-06): on an ATEN-based iLO4-class BMC Redfish's
+  `SerialNumber` is the SMBIOS *Version* string, the real serial is only at `POST /cgi/ipmi.cgi` (`aten.py`, login
+  fields `name`/`pwd`). Opt-in per host/group/default, never probed otherwise (a wrong-firmware login can count
+  toward a lockout, and the breaker is deleted). It wins over the whole chain in `mapping._resolve_serial` and names
+  the failure stub too; any CGI failure only warns and the Redfish serial applies. One login, lone-System BMCs only,
+  logout needs `Content-Length: 0`, a dead session is a 200 HTML page, and turning it on mints new documents (the old ones stay).
 - **`ONEVIEW`** (ADR-0022, `docs/hpe-collectors.md`): **one collection
   standard for all HP hardware, whatever its iLO generation** — no Redfish
   pass, no BMC credentials, `mpModel` reported but never branched on. An

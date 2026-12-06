@@ -30,10 +30,19 @@ export const WRITTEN_EVENT_TYPES = [
   "SERVER_REFRESHED",
   "RENAME_REQUESTED",
   "ACI_CHANGED",
+  "SERVER_ZONE_CHANGED",
+  "SERVER_CONF_TYPE_CHANGED",
+  "SWITCH_PAIR_ZONE_SET",
+  "SWITCH_PAIR_ZONE_REMOVED",
 ] as const;
 
 function str(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
+}
+
+/** "a + b" for a switch pair's two names. */
+function pair(value: unknown): string {
+  return Array.isArray(value) ? value.map(String).join(" + ") : "?";
 }
 
 function count(value: unknown): string {
@@ -248,6 +257,18 @@ export function describeEvent(event: AuditEventResponse): string {
       return renameRequested(d);
     case "ACI_CHANGED":
       return aciChanged(d);
+    case "SERVER_ZONE_CHANGED":
+      return str(d.after)
+        ? `Zone ${str(d.before) ?? "none"} -> ${str(d.after)}`
+        : `Zone cleared (was ${str(d.before) ?? "none"})`;
+    case "SERVER_CONF_TYPE_CHANGED":
+      return str(d.override)
+        ? `Conf type ${str(d.before) ?? "none"} -> ${str(d.override)} (set by an admin)`
+        : `Conf type override removed (now ${str(d.after) ?? "none"}, from the name)`;
+    case "SWITCH_PAIR_ZONE_SET":
+      return `Switches ${pair(d.switches)}: zone ${str(d.before) ?? "none"} -> ${str(d.after) ?? "none"}`;
+    case "SWITCH_PAIR_ZONE_REMOVED":
+      return `Switches ${pair(d.switches)}: zone removed (was ${str(d.before) ?? "none"})`;
     case "OPENSHIFT_STATE_CHANGED":
       return `${change("OpenShift state", d)}${paren(d.cluster_name)}`;
     case "MAINTENANCE_ENABLED":
