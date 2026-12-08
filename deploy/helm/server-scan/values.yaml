@@ -436,6 +436,29 @@ recheck:
   # `collectors.intersight.readTimeoutSeconds`. Remove it for the backend default.
   # A values file with no `recheck` block at all gets these same defaults.
   intersightReadTimeoutSeconds: 60
+  # "Fetch now" (and the /servers/available live recheck) for standalone Redfish servers.
+  # OFF by default: turning it on puts every BMC password in the Route-exposed API pod (ADR-0064).
+  redfish:
+    enabled: false
+    # The fleet file. The default is the ConfigMap the `server-scan-collectors` hub release
+    # creates (`fullnameOverride: server-scan`), so there is one file to maintain.
+    inventoryConfigMap: server-scan-redfish-inventory
+    # Or give this chart its own copy (TOML, no passwords); it then wins over the ConfigMap.
+    inventoryToml: ""
+    # Per-host logins, the collectors release's Secret by default. Set "" when the whole
+    # fleet shares INVENTORY_REDFISH_USERNAME/_PASSWORD from `credentialsSecret` above.
+    credentialsSecret: server-scan-redfish-credentials
+    caBundleConfigMap: ""
+    # Keep these equal to `collectors.redfishStandalone` in the collectors chart.
+    tlsMinVersion: TLSv1_2
+    connectTimeoutSeconds: 10
+    readTimeoutSeconds: 30
+    # Below route.timeoutSeconds (300), unlike the collector's 600.
+    hostBudgetSeconds: 240
+    pcieGpuDetection: true
+    pcieGpuMaxDevices: 250
+    pcieGpuMaxGpus: 16
+    pcieGpuModels: ""
 
 # Shared by this chart's two CronJobs, `prune-servers` and `prune-events`.
 # Every collector CronJob, its logins and its schedule live in the separate

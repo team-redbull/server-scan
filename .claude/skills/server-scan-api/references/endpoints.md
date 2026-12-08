@@ -180,7 +180,7 @@ speaks again; 422 for a value outside the list or not `c<digits>[.<digits>]` wit
 `POST /api/v1/servers/{id}/health/recalculate`, `POST /api/v1/servers/{id}/refresh` (reads that one
 server from its vendor manager now and returns the `ServerDetail`; `revision` moves only if its data
 changed; 409 `SERVER_REFRESH_UNSUPPORTED` when the API is not connected to that manager, e.g. standalone
-Redfish, 409 `SERVER_NOT_AT_MANAGER` when the manager no longer reports it, 503 when the manager fails;
+Redfish unless the operator enabled `recheck.redfish`, 409 `SERVER_NOT_AT_MANAGER` when the manager no longer reports it, 503 when the manager fails;
 audited as `SERVER_REFRESHED`), and `DELETE /api/v1/servers/{id}` (removes the server from the database, 204;
 409 `SERVER_DELETE_BLOCKED` with the reasons in `details.blockers` while it is in use by OpenShift, reserved or
 in maintenance; `?force=true` deletes it anyway; 404 for an unknown id; audited as `SERVER_DELETED` with `forced` and

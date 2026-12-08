@@ -35,6 +35,12 @@ spec:
       {{- $aciLiveOn := and $aci.enabled (ternary $aciLive.enabled false (hasKey $aciLive "enabled")) }}
       {{- $aciBcsCA := and $aciLiveOn (not (empty $aci.bcsCaPem)) }}
       {{- $aciIdracCA := and $aciLiveOn (not (empty $aci.idracCaPem)) }}
+      {{- /* "Fetch now" for standalone Redfish (off by default): puts BMC passwords in this pod (ADR-0064). */}}
+      {{- $rf := $recheck.redfish | default dict }}
+      {{- $rfCredentials := ternary $rf.credentialsSecret "server-scan-redfish-credentials" (hasKey $rf "credentialsSecret") }}
+      {{- if and $rf.enabled $rf.caBundleConfigMap $aciIdracCA }}
+      {{- fail "recheck.redfish.caBundleConfigMap and aci.idracCaPem both set INVENTORY_REDFISH_CA_BUNDLE: put every CA in one of them and leave the other empty." }}
+      {{- end }}
       containers:
         - name: api
           image: {{ include "serverScan.apiImage" . | quote }}
@@ -128,6 +134,35 @@ spec:
               value: /etc/aci-idrac-ca/ca.pem
             {{- end }}
             {{- end }}
+            {{- if $rf.enabled }}
+            - name: INVENTORY_REDFISH_INVENTORY_FILE
+              value: /etc/redfish/inventory.toml
+            {{- if $rfCredentials }}
+            - name: INVENTORY_REDFISH_CREDENTIALS_FILE
+              value: /etc/redfish-credentials/credentials.toml
+            {{- end }}
+            {{- if $rf.caBundleConfigMap }}
+            - name: INVENTORY_REDFISH_CA_BUNDLE
+              value: /etc/redfish-ca/ca-bundle.crt
+            {{- end }}
+            # The collector's own settings, so one server's read finds what a full run finds.
+            - name: INVENTORY_REDFISH_TLS_MIN_VERSION
+              value: {{ $rf.tlsMinVersion | default "TLSv1_2" | quote }}
+            - name: INVENTORY_REDFISH_CONNECT_TIMEOUT_SECONDS
+              value: {{ $rf.connectTimeoutSeconds | default 10 | quote }}
+            - name: INVENTORY_REDFISH_READ_TIMEOUT_SECONDS
+              value: {{ $rf.readTimeoutSeconds | default 30 | quote }}
+            - name: INVENTORY_REDFISH_HOST_BUDGET_SECONDS
+              value: {{ $rf.hostBudgetSeconds | default 240 | quote }}
+            - name: INVENTORY_REDFISH_PCIE_GPU_DETECTION
+              value: {{ ternary $rf.pcieGpuDetection true (hasKey $rf "pcieGpuDetection") | quote }}
+            - name: INVENTORY_REDFISH_PCIE_GPU_MAX_DEVICES
+              value: {{ $rf.pcieGpuMaxDevices | default 250 | quote }}
+            - name: INVENTORY_REDFISH_PCIE_GPU_MAX_GPUS
+              value: {{ $rf.pcieGpuMaxGpus | default 16 | quote }}
+            - name: INVENTORY_REDFISH_PCIE_GPU_MODELS
+              value: {{ $rf.pcieGpuModels | default "" | quote }}
+            {{- end }}
           envFrom:
             - configMapRef:
                 name: {{ .Release.Name }}-api-config
@@ -168,6 +203,21 @@ spec:
               mountPath: /etc/aci-idrac-ca
               readOnly: true
             {{- end }}
+            {{- if $rf.enabled }}
+            - name: redfish-inventory
+              mountPath: /etc/redfish
+              readOnly: true
+            {{- if $rfCredentials }}
+            - name: redfish-credentials
+              mountPath: /etc/redfish-credentials
+              readOnly: true
+            {{- end }}
+            {{- if $rf.caBundleConfigMap }}
+            - name: redfish-ca
+              mountPath: /etc/redfish-ca
+              readOnly: true
+            {{- end }}
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /health/live
@@ -195,6 +245,24 @@ spec:
         - name: api-config
           configMap:
             name: {{ .Release.Name }}-api-config
+        {{- if $rf.enabled }}
+        # Optional: a missing file means "not configured" (a 409 on refresh), never a stuck API pod.
+        - name: redfish-inventory
+          configMap:
+            name: {{ if $rf.inventoryToml }}{{ .Release.Name }}-api-redfish-inventory{{ else }}{{ $rf.inventoryConfigMap | default "server-scan-redfish-inventory" }}{{ end }}
+            optional: true
+        {{- if $rfCredentials }}
+        - name: redfish-credentials
+          secret:
+            secretName: {{ $rfCredentials }}
+            optional: true
+        {{- end }}
+        {{- if $rf.caBundleConfigMap }}
+        - name: redfish-ca
+          configMap:
+            name: {{ $rf.caBundleConfigMap }}
+        {{- end }}
+        {{- end }}
         {{- if $jobTriggerOn }}
         - name: jobs-catalog
           configMap:

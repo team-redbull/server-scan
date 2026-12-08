@@ -287,9 +287,9 @@ long form of each entry is in the 2026-09-13 archive.
   what a BMH/NMState generator consumes: `bmc_vendor` in bmhgen's
   `HP`/`DELL`/`CISCO`/`INTERSIGHT`, bare BMC host, ordered MACs, per-interface
   `os_name`) — do not grow it back. **The API pod mounts the
-  collectors release's credentials Secret** (`recheck.credentialsSecret`, optional, ADR-0060) except
-  `REDFISH_STANDALONE`'s per-host TOML files (CronJob-only, so BMC passwords
-  stay out of the Route-exposed pod). The POST's lock is what stops
+  collectors release's credentials Secret** (`recheck.credentialsSecret`, optional, ADR-0060);
+  `REDFISH_STANDALONE`'s inventory and per-host passwords reach it only with `recheck.redfish.enabled` (off by default,
+  ADR-0064 2026-12-08), which defaults to the collectors release's ConfigMap and Secret. The POST's lock is what stops
   two callers drawing one server; it is not idempotent by `workflow_id` (ADR-0063).
 - **A server's warranty is copied, never joined, and never a health reason** (ADR-0070): `Server.warranty` comes from the
   operator's read-only collection on create, "Fetch now" and the monthly `tools.sync_warranty` only (every other run carries it
