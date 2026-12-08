@@ -50,6 +50,8 @@ def _mce_for(site_id: str | None) -> str:
     Returns:
         str: The MCE's name.
     """
+    if site_id == "bat-yam":  # named like its hub cluster, so one MCE is a `-seed-` one
+        return "ocp-seed-bat-yam"
     return f"mce-{site_id or 'unassigned'}"
 
 
