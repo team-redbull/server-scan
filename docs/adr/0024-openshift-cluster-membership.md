@@ -357,3 +357,17 @@ joining or leaving shows up three times sooner). What this changes, so the older
 - `activeDeadlineSeconds` stays 600: under `concurrencyPolicy: Forbid` a run longer than 5 minutes skips
   the next tick instead of stacking, and killing a slow but healthy run would be worse.
 - `jobTtlSeconds` 1800 now keeps about six finished Jobs per CronJob for log reading.
+
+## Update (2026-12-08): a conf id's dot is not a DNS domain
+
+Server names may carry a dot in their conf id (`ocp-c2.1-mtl-nyc-<serial>`, also `c2.2`, `c2.2d`), and
+`clean_hostname` cut every reported hostname at the first dot, so all of them became `ocp-c2`. Seen in the
+operator's estate: the hostname match missed, `reported_name` stored `ocp-c2`, and hosts sharing that string were
+treated as a duplicated hostname, which holds back their release. Only the serial fallback kept them `INSTALLED`.
+
+`clean_hostname` now keeps a dot that sits inside a conf id (`c<digits>.<digits>` at the start or after a
+non-alphanumeric) and cuts at the first other dot, so a full `<name>.<domain>` still loses its domain. Rejected:
+"strip only when there are two or more dots" (it still truncates the dotted name with a domain) and a configured
+search domain (one more setting per `nodes-status` release, and another domain would stay on). A naming scheme that
+adds a dot elsewhere in a name needs this rule revisited. Nothing stored needs migrating: the next run matches by
+name and rewrites `reported_name`.

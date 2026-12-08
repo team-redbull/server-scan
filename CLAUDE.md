@@ -373,6 +373,8 @@ long form of each entry is in the 2026-09-13 archive.
   own candidates, not the whole run** (ADR-0036, 2026-09-27: one unreachable
   node once froze a cluster's releases indefinitely); a duplicate's ambiguous
   pair is held back, a plain miss holds back nothing else.
+- **A server name may contain a dot** (`ocp-c2.1-...`), so never cut a hostname at its first dot: `clean_hostname` keeps a conf id's dot and
+  strips only a real domain (ADR-0024, 2026-12-08).
 - **A server's site is parsed from its name** (`parse_site_code`), never
   configured per manager; ambiguous = `None` ("Unassigned"). Matching is
   substring-within-a-token (operator's call, 2026-09-09: `ocp4-tlvx-01`
@@ -503,12 +505,7 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-12-06 — three features in one PR: `smbios_serial` (ADR-0016 update), a server's zone and conf type (ADR-0074) and a switch pair's zone (ADR-0075).**
-Moved to `docs/notes/session-log.md`: `Conf.rack_units` (PR #54).
-
-**Branch `feat/aten-smbios-serial`.** (1) `smbios_serial = true` in the redfish inventory (host/group/defaults, off by default) makes
-`aten.py` read `SYSTEM/@SN` from `/cgi/ipmi.cgi` and `mapping._resolve_serial` prefer it; any failure only warns. It also names the
-failure stub. **Turning it on mints new documents: 27 old ones (25 `hp` board-`Version` serials + 2 serial-less stubs) are the
-operator's to delete by id after the first flagged run.** Not covered: the BMC's concurrent-session ceiling (never probed).
-(2) `Server.zone` (admin only, `PUT /servers/{id}/zone`, list `ZONES`) and `Server.conf_type` (read from the name, or the admin's
-`conf_type_override` via `PUT /servers/{id}/conf-type`), both filters and inventory dropdowns, empty until set. No edit control in the UI yet. (3) `GET|PUT|DELETE /switch-pairs/zone` (ADR-0075): the zone of a pair of leaves or FIs, in a new `switch_pair_zones` collection.
+**2026-12-08 — fix: `nodes-status` truncated `ocp-c2.1-...` hostnames to `ocp-c2` (ADR-0024 update).**
+Branch `fix/dotted-conf-hostname`. Needs each `nodes-status` release (and KubeVirt collectors, which share `clean_hostname`) on the new image.
+Open: `parse_conf_type` reads no conf type from a suffixed token (`c2.2d`); the operator has not said what it should be.
+Moved to `docs/notes/session-log.md`: the 2026-12-06 entry (PR #57).
