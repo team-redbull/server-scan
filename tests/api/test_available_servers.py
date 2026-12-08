@@ -723,3 +723,14 @@ async def test_a_pattern_matching_no_name_at_all_is_a_plain_404(
 
     assert resp.status_code == 404
     assert resp.json()["detail"] == "no server name matches 'zzz-nope'"
+
+
+async def test_pattern_mode_ignores_case(
+    app_context: tuple[AsyncClient, MongoServerRepository],
+) -> None:
+    client, repo = app_context
+    await repo.upsert(_make_server(1, name="OCP-Avail-Case-01"))
+
+    for pattern in ("ocp-avail-case", "OCP-AVAIL-CASE", "^oCp-AvAiL"):
+        resp = await client.get("/api/v1/servers/available", params={"pattern": pattern})
+        assert resp.status_code == 200, pattern

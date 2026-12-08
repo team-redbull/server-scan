@@ -57,6 +57,10 @@ Loaded only when a `frontend/` file is open.
   (`withMce` prop), never the current page. Measured in Chromium at 1440 px (2026-11-26): one width set across sorts and pages, no sideways scroll, nothing cut. A new column needs a width there. **BMC
   is sortable** (`bmc_host`, natural order, servers with none last), and a search that is an IPv4 address or the start of one (`10.0.0.1`) sorts by it
   when the URL names no `sort` (`defaultSortField`); an explicit `?sort=` wins.
+- **The inventory page is full width, title over the cluster sidebar** (2026-12-08, no `max-w` on its `main`), so the filters start at
+  the top. A Zone column (64 px, `—` when unset, sortable like BMC, unzoned last both ways) sits between BMC and Installation. Name's floor is `NAME_MIN_WIDE` (250)
+  once the table box is 1100 px or more, else `NAME_MIN` (220); re-measure in Chromium at 1280/1440/1920 after any new column.
+  The older width figures below predate this.
 - **The inventory table has no width to spare at 1440px** — with the MCE
   column showing it overflowed its wrapper by ~14px (measured 2026-09, under `table-layout: auto`; since 2026-11-26 the row is sized to the box, so a new column now costs Name and the wrapped columns their width). A new column
   pushes Maintenance off-screen (a `Seen` column was built, measured and

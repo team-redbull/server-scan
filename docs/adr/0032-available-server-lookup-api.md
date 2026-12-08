@@ -720,3 +720,9 @@ raises `NotThisManagersServerError`, answered from Mongo with outcome `skipped_f
 always `false`, and `health` is replaced by `max_health` (that tier and every better one). The recheck described
 above now belongs to `POST /servers/available`, which tries up to `INVENTORY_AVAILABLE_MAX_ATTEMPTS` candidates
 and answers every miss, a vendor failure included, with a 503 `NO_AVAILABLE_SERVER`; it which locks each candidate first (decision 3's "no reservation" no longer holds for it).
+
+## Update (2026-12-08): `pattern` is case-insensitive
+
+The operator asked for every search to ignore case; `?pattern=` (GET and POST) was the one that did not. The `$regex`
+on `name` now carries `$options: "i"`, the capacity alias with it. A caller that relied on case to narrow a match gets
+more candidates; `name=` was already case-insensitive.

@@ -224,7 +224,7 @@ function searchFields(row: ServerRow): string[] {
 
 /** The server's own MACs and the MACs the ACI job looked up (switch port or NIC). */
 function searchMacs(row: ServerRow): string[] {
-  return [...row.macs, ...(row.aci_macs ?? [])];
+  return [...row.macs, ...(row.aci_macs ?? [])].map((m) => m.toLowerCase());
 }
 
 /**

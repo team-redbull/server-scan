@@ -11,6 +11,7 @@ export type FittedColumn = (typeof FITTED_COLUMNS)[number];
 export const FIXED_WIDTH: Record<string, number> = {
   refresh: 44,
   bmc_host: 88,
+  zone: 64,
   openshift_state: 112,
   health: 160,
   maintenance: 112,
@@ -26,6 +27,13 @@ export const FITTED_MAX = 224;
 
 /** Name keeps at least this much; a longer name wraps onto a second line rather than being cut. */
 export const NAME_MIN = 220;
+/** From this table-box width up there is room for a wider Name (a 1440 px window with the sidebar). */
+const WIDE_BOX = 1100;
+export const NAME_MIN_WIDE = 250;
+
+function nameMin(box: number): number {
+  return box >= WIDE_BOX ? NAME_MIN_WIDE : NAME_MIN;
+}
 
 /** `px-2` on each side of a cell, plus a little room so the last glyph is not flush with the edge. */
 const CELL_PADDING = 16 + 4;
@@ -56,7 +64,7 @@ export function fitColumnWidths(
 }
 
 /**
- * Shrink the widest fitted columns first (their values wrap) until the row fits `box` px with Name at `NAME_MIN`.
+ * Shrink the widest fitted columns first (their values wrap) until the row fits `box` px with Name at its minimum.
  *
  * @param fitted Each fitted column's full width, from `fitColumnWidths`.
  * @param shown The fitted columns on screen (MCE may be hidden).
@@ -69,7 +77,7 @@ export function shrinkToFit(
   fixed: number,
   box: number,
 ): Record<FittedColumn, number> {
-  const budget = box - fixed - NAME_MIN;
+  const budget = box - fixed - nameMin(box);
   const total = (cap: number) =>
     shown.reduce((sum, c) => sum + Math.max(FITTED_MIN[c], Math.min(fitted[c], cap)), 0);
   if (box <= 0 || total(FITTED_MAX) <= budget) return fitted;
@@ -84,9 +92,10 @@ export function shrinkToFit(
  * The table's minimum width: every column at its width plus Name's minimum.
  *
  * @param widths Each shown column's width in px (Name excluded).
+ * @param box The table box's width in px, which sets Name's minimum.
  */
-export function tableMinWidth(widths: readonly number[]): number {
-  return widths.reduce((sum, width) => sum + width, NAME_MIN);
+export function tableMinWidth(widths: readonly number[], box = 0): number {
+  return widths.reduce((sum, width) => sum + width, nameMin(box));
 }
 
 /** About the average `text-sm` glyph; used only where a canvas cannot measure (jsdom). */

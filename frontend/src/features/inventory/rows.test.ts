@@ -417,6 +417,24 @@ describe("searchRows", () => {
     ]);
   });
 
+  it("ignores case in every search form and field", () => {
+    const rows = [
+      row({ name: "Cisco-1", fabrics: ["FI-TLV-12"], macs: ["AA:BB:CC:00:11:22"] }),
+      row({ name: "dell-1" }),
+    ];
+    for (const query of [
+      "fi-tlv-12",
+      "Fi-Tlv-12",
+      '"fi-TLV-12"',
+      "/FI-tlv-\\d+/",
+      "CISCO-1",
+      "aa:bb:cc:00:11:22",
+      "AABBCC001122",
+    ]) {
+      expect(searchRows(rows, query).map((r) => r.name)).toEqual(["Cisco-1"]);
+    }
+  });
+
   it("matches the same fields the API's token search indexes (vendor and site included)", () => {
     expect(searchRows(FLEET, "cisco").map((r) => r.name)).toEqual(["srv-2"]);
     expect(searchRows(FLEET, "tlv")).toHaveLength(2);
@@ -862,3 +880,17 @@ describe("zone and conf type dropdown counts with another filter active", () => 
     expect(counts.total).toBe(1);
   });
 });
+
+describe("sorting by zone", () => {
+  it("orders az1 to az3 and reverses, with unzoned servers last both ways", () => {
+    const rows = [
+      row({ name: "none", zone: null }),
+      row({ name: "c", zone: "az3" }),
+      row({ name: "a", zone: "az1" }),
+    ];
+    const names = (desc: boolean) => sortRows(rows, "zone", desc).map((r) => r.name);
+    expect(names(false)).toEqual(["a", "c", "none"]);
+    expect(names(true)).toEqual(["c", "a", "none"]);
+  });
+});
+

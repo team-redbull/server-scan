@@ -77,7 +77,7 @@ guest's virtual CPU (often null).
 
 `GET /api/v1/servers/available` - assignable servers for a BareMetalHost, read from the stored data
 (no live recheck, no lock; `live_recheck_performed` is always `false`). Exactly one of `name` (exact,
-case-insensitive) or `pattern` (MongoDB regex on the name). Optional: `count` (pattern mode, default 1, max 20),
+case-insensitive) or `pattern` (MongoDB regex on the name, case-insensitive). Optional: `count` (pattern mode, default 1, max 20),
 `vendor`, `source_provider`, `max_health` (the worst acceptable tier, every better one allowed: `HEALTHY`,
 `WARNING`, `MAJOR` (default) or `CRITICAL`; `UNKNOWN` is a 400; the old `health` is a 400), filled best first,
 `min_nic_macs` (0-16; pass 1+ for a BMH, 2 for bonding).

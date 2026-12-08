@@ -65,7 +65,7 @@ keys are exactly: `site_id`, `zone` (`az1`/`az2`/`az3`), `conf_type` (e.g. `c203
 a wrong guess is cheap - but do not invent filters; use `/servers/rows` + `jq` for anything
 else (model, MCE, MAC, BMC host, reachability).
 
-Values are case-sensitive:
+Filter values are case-sensitive (`search`, `name`, `pattern` and an events `server_name` are not):
 
 - `vendor`: `dell` `cisco` `hp` `standalone` `kubevirt` (HPE is `hp`; `kubevirt` is an OpenShift Virtualization VM)
 - `site_id`: the lowercase site code, e.g. `tlv`; `unassigned` for servers whose name has no site. List the real codes with `GET /api/v1/sites`.
