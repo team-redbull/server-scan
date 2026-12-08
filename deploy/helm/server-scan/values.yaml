@@ -428,7 +428,8 @@ recheck:
   # equal to that collector's own per-call timeout (`collectors.ucsCentral.
   # timeoutSeconds`, `collectors.intersight.connectTimeoutSeconds`, ... in the
   # collectors chart), so the API waits as long as its CronJob does. A type
-  # left out uses the shared 15 s default (ONEVIEW and OPENMANAGE today).
+  # left out uses the shared 15 s default (ONEVIEW today; OPENMANAGE too, per call, inside its
+  # Redfish host budget).
   timeouts:
     UCS_CENTRAL: 240
     INTERSIGHT: 10

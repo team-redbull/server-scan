@@ -29,7 +29,7 @@ standalone BMCs, plus OpenShift Virtualization VMs, in several sites.
  Intersight ──┤   one Kubernetes CronJob           ┌─ FastAPI ── React UI
  OpenManage ──┼── per manager type ──▶ MongoDB ────┤  (Redis cache-aside)
  OneView ─────┤   classify, score,    (source of   └─ /servers/available ─▶ vendor
- Redfish ─────┤   audit, upsert        truth)         (live recheck, only here)
+ Redfish ─────┤   audit, upsert        truth)         (live recheck; also "Fetch now")
  KubeVirt ────┘
                                           ▲
  nodes-status jobs, one per OpenShift     │

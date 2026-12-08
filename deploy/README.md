@@ -891,9 +891,9 @@ a separate toggle: an unconfigured value (or no Secret at all) degrades to the A
 Mongo for that candidate (the refresh answers 409 `SERVER_REFRESH_UNSUPPORTED` instead), the same way a collector already treats it, so
 mounting it is safe even where a deployment has not configured every
 vendor. A KubeVirt VM is never rechecked by the hub API (no cluster name there, ADR-0060). The standalone Redfish collector's per-host TOML files
-(`inventoryFile`/`credentialsFile`, below) are the one exception —
-deliberately **not** mounted onto the API pod, since that would put every
-BMC password within reach of the pod the Route exposes.
+(`inventoryFile`/`credentialsFile`, below) are the one exception: not mounted
+onto the API pod unless `recheck.redfishStandalone.enabled` is set (below),
+since that puts every BMC password within reach of the pod the Route exposes.
 
 **`POST /api/v1/servers/available`'s live recheck waits as long as each collector's own CronJob does**
 (ADR-0032, 2026-10-11 update). server-scan's `recheck.timeouts` (a `ManagerType: seconds` map, default
@@ -1116,6 +1116,10 @@ way, put its real names here. A missing file leaves the 409 and does not stop th
 settings equal to `collectors.redfishStandalone`; `hostBudgetSeconds` is 240 so a refresh ends before the Route's
 300 s, so a BMC that needs the slow GPU path can still only be read by the CronJob. The same switch makes
 `/servers/available` live-recheck standalone servers.
+
+The `INVENTORY_REDFISH_*` variables it sets are also read by the API's Dell (`OPENMANAGE`) live reads: their host budget
+becomes 240 s (from 180), PCIe GPU detection turns on as in the OpenManage CronJob (which already takes those keys from
+`collectors.redfishStandalone`), and `caBundleConfigMap`, when set, verifies iDRACs too.
 
 ## Auth (AD login, ADR-0034)
 

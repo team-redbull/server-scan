@@ -50,9 +50,9 @@ Loaded only when a `frontend/` file is open.
   its widest cell among the rows showing, so a sort that brought `ocp-eres-sfdf-q-rer-gs--ser-s` into view resized every column. Widths are px
   `style`s on the `th`: icon/badge columns fixed (`FIXED_WIDTH`), and since 2026-11-26 MCE, Cluster and Model **fitted to their longest value in
   the whole fleet** (`features/inventory/columnWidths.ts`, canvas `measureText` in the cell font, + padding, cap 224 px), never the page or
-  filtered set, so no sort, page or filter moves them. At 1440 px the box (beside the cluster sidebar) is ~1090 px and cannot hold every value
+  filtered set, so no sort, page or filter moves them. The box beside the cluster sidebar cannot always hold every value
   on one line, so **Name, MCE, Cluster and Model wrap instead of truncating** (break at hyphens, `overflow-wrap:anywhere` for a long token):
-  Name keeps at least `NAME_MIN` (220 px), and `shrinkToFit` (a `ResizeObserver` on the box) narrows the widest of the three first, never
+  Name keeps at least its floor (below), and `shrinkToFit` (a `ResizeObserver` on the box) narrows the widest of the three first, never
   below its floor, so the table never scrolls sideways. The "Contested with" chip wraps under the cluster name (it once spilled into Model). The MCE column is decided by the whole filtered set
   (`withMce` prop), never the current page. Measured in Chromium at 1440 px (2026-11-26): one width set across sorts and pages, no sideways scroll, nothing cut. A new column needs a width there. **BMC
   is sortable** (`bmc_host`, natural order, servers with none last), and a search that is an IPv4 address or the start of one (`10.0.0.1`) sorts by it
@@ -60,7 +60,7 @@ Loaded only when a `frontend/` file is open.
 - **The inventory page is full width, title over the cluster sidebar** (2026-12-08, no `max-w` on its `main`), so the filters start at
   the top. A Zone column (64 px, `—` when unset, sortable like BMC, unzoned last both ways) sits between BMC and Installation. Name's floor is `NAME_MIN_WIDE` (250)
   once the table box is 1100 px or more, else `NAME_MIN` (220); re-measure in Chromium at 1280/1440/1920 after any new column.
-  The older width figures below predate this.
+  The 1440 px figures in the next bullets predate this.
 - **The inventory table has no width to spare at 1440px** — with the MCE
   column showing it overflowed its wrapper by ~14px (measured 2026-09, under `table-layout: auto`; since 2026-11-26 the row is sized to the box, so a new column now costs Name and the wrapped columns their width). A new column
   pushes Maintenance off-screen (a `Seen` column was built, measured and

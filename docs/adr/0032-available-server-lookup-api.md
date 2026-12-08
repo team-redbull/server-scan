@@ -268,6 +268,8 @@ for that item, so a caller that *needs* freshness (rather than merely
 preferring it) can tell the difference and decide for itself — this
 endpoint does not silently claim freshness it didn't get.
 
+(2026-12-08: an operator can now mount those files into the API, off by default; ADR-0064.)
+
 **`REDFISH_STANDALONE` is the one collector this degrades for by
 construction, not by configuration gap**, and that is a deliberate,
 narrower decision than the general one above: its per-host credentials
