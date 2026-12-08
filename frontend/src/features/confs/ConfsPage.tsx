@@ -17,6 +17,7 @@ import {
   totalStorageTb,
   visibleConfs,
 } from "@/features/confs/format";
+import { useFillViewport } from "@/lib/useFillViewport";
 
 const FIELD_CLASS =
   "w-full min-w-0 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-raised)] px-2.5 py-1.5 text-sm text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-status-info)]";
@@ -296,6 +297,10 @@ export function ConfsPage() {
   const items = query.data?.items ?? [];
   const unreadable = query.data?.unreadable ?? [];
   const rows = visibleConfs(items, search);
+  // -1 while loading: the box mounts only once loaded, even with no rows, and must be measured then.
+  const box = useFillViewport<HTMLDivElement>(
+    query.isSuccess ? rows.length : -1,
+  );
 
   function toggle(confId: string) {
     setExpanded((current) => {
@@ -306,7 +311,7 @@ export function ConfsPage() {
   }
 
   return (
-    <main className="mx-auto max-w-7xl p-8">
+    <main className="mx-auto max-w-7xl px-8 pt-8 pb-1">
       <h1 className="text-2xl font-semibold">Confs</h1>
       <p className="mt-1 max-w-3xl text-sm text-[var(--text-secondary)]">
         Server configurations (specs). Read-only: the{" "}
@@ -363,9 +368,13 @@ export function ConfsPage() {
             </p>
           )}
 
-          <div className="mt-4 overflow-x-auto rounded-lg border border-[var(--border-subtle)]">
+          <div
+            ref={box.ref}
+            style={box.style}
+            className="relative mt-4 overflow-auto overscroll-contain rounded-lg border border-[var(--border-subtle)]"
+          >
             <table className="min-w-full divide-y divide-[var(--border-subtle)] text-sm">
-              <thead className="bg-[var(--surface-raised)]">
+              <thead className="sticky top-0 z-10 bg-[var(--surface-raised)]">
                 <tr>
                   {COLUMNS.map((column) => (
                     <th

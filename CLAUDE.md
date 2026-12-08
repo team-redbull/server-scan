@@ -505,8 +505,7 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-12-08 — fix: slow PCIe GPU scan and the 60 s proxy 504 on "Fetch now"; inventory spacing and logo.**
-Branch `feat/inventory-spacing`. Each PCIe device is read once, 3 at a time (`pcieGpuConcurrency`, ADR-0016); `$expand` is used for PCIe and memory
-where it returns whole bodies. Not yet
-tried on the slow hardware; `/api/` in the frontend nginx waits `route.timeoutSeconds`. Collectors need the new image too.
-Moved to `docs/notes/session-log.md`: the PR #58 entry.
+**2026-12-09 — new inventory filter bar and a scrolling Confs list, added to PR #59** (ADR-0033 update).
+Branch `feat/inventory-spacing`, which also carries the Redfish refresh speed-up and the "Fetch now" 504 fix (ADR-0016):
+still not tried on the slow hardware, and collectors need the new image too. Frontend traps: `.claude/rules/frontend.md`.
+Moved to `docs/notes/session-log.md`: the 2026-12-08 PR #59 entry.

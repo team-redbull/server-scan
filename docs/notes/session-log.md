@@ -8,6 +8,12 @@ is the narrative a session reads to pick up where the last one stopped.
 
 ---
 
+**2026-12-08 — fix: slow PCIe GPU scan and the 60 s proxy 504 on "Fetch now"; inventory spacing and logo.**
+Branch `feat/inventory-spacing`. Each PCIe device is read once, 3 at a time (`pcieGpuConcurrency`, ADR-0016); `$expand` is used for PCIe and memory
+where it returns whole bodies. Not yet
+tried on the slow hardware; `/api/` in the frontend nginx waits `route.timeoutSeconds`. Collectors need the new image too.
+Moved to `docs/notes/session-log.md`: the PR #58 entry.
+
 **2026-12-08 — fix: `nodes-status` truncated `ocp-c2.1-...` hostnames to `ocp-c2` (ADR-0024 update).**
 Branch `fix/dotted-conf-hostname`. Needs each `nodes-status` release (and KubeVirt collectors, which share `clean_hostname`) on the new image.
 Same branch: `parse_conf_type` now reads a single letter suffix as part of the conf type (`c2.2d`, `c206d`; ADR-0074).

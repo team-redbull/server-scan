@@ -205,7 +205,7 @@ test.describe("Server history and donors", () => {
     await expect(row.getByText(/Maint/)).toHaveCount(0);
     await expect(row.getByText(/Donor/)).toHaveAttribute("title", /by \S+/);
 
-    await page.getByRole("checkbox", { name: "Donor" }).click();
+    await page.getByRole("button", { name: /^Donor/ }).click();
     await expect(page).toHaveURL(/donor=true/);
     await expect(
       page.getByRole("link", { name: server.name, exact: true }),

@@ -117,7 +117,8 @@ def _membership_for(server: Server, rng: random.Random) -> OpenShiftLifecycle:
     # simply INSTALLED; `InstallationType` answers which kind. They get
     # distinct cluster names so `?cluster_name=` can isolate a hub.
     if server.classification.installation_type in (InstallationType.UPI, InstallationType.MCE):
-        prefix = "mce" if server.classification.installation_type is InstallationType.MCE else "upi"
+        is_hub = server.classification.installation_type is InstallationType.MCE
+        prefix = "ocp-seed" if is_hub else "upi"
         cluster = f"{prefix}-{server.site_id or 'unassigned'}"
         return OpenShiftLifecycle(
             lifecycle_state=OpenShiftState.INSTALLED,

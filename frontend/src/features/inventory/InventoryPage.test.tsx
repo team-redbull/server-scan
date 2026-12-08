@@ -165,7 +165,7 @@ describe("InventoryPage", () => {
     });
     expect(screen.getByText("ucs-cisco-worker-002")).toBeInTheDocument();
     expect(screen.getByText("UCS C240")).toBeInTheDocument();
-    expect(screen.getAllByText("Healthy")).toHaveLength(2);
+    expect(screen.getAllByText("Healthy")).toHaveLength(3);
     expect(screen.getByText("2 servers")).toBeInTheDocument();
     expect(screen.getByText(/^Updated /)).toBeInTheDocument();
   });
@@ -426,7 +426,7 @@ describe("InventoryPage", () => {
     });
     expect(screen.queryByText("ocp-dell-worker-001")).not.toBeInTheDocument();
     expect(screen.getByText("ucs-cisco-worker-002")).toBeInTheDocument();
-    expect(screen.getByText("1 server")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2 servers")).toBeInTheDocument();
   });
 
   it("keeps only stale rows when Stale is ticked, and marks stale rows", async () => {
@@ -461,7 +461,10 @@ describe("InventoryPage", () => {
     expect(screen.getByText("stale-01")).toBeInTheDocument();
     // The toggles count only while ticked — no "(21)" on an option nobody chose.
     expect(screen.getByLabelText(/^Stale \(1\)/)).toBeChecked();
-    expect(screen.getByLabelText("Health")).toHaveTextContent(/^All/);
+    expect(screen.getByRole("button", { name: /^Healthy \d/ })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
   });
 
   it("keeps only rows sharing a name when Duplicate Name is ticked", async () => {
@@ -565,9 +568,12 @@ describe("InventoryPage", () => {
       expect(screen.getByText("ucs-cisco-worker-002")).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByPlaceholderText("Name, serial, leaf, FI…"), {
-      target: { value: "isco" },
-    });
+    fireEvent.change(
+      screen.getByPlaceholderText("Search name, serial, MAC, BMC, leaf, FI…"),
+      {
+        target: { value: "isco" },
+      },
+    );
     await vi.advanceTimersByTimeAsync(300);
 
     await waitFor(() => {
@@ -584,14 +590,14 @@ describe("InventoryPage", () => {
       expect(screen.getByText("ucs-cisco-worker-002")).toBeInTheDocument();
     });
     const box = screen.getByPlaceholderText<HTMLInputElement>(
-      "Name, serial, leaf, FI…",
+      "Search name, serial, MAC, BMC, leaf, FI…",
     );
     fireEvent.change(box, { target: { value: "isco" } });
     await waitFor(() => {
       expect(router.state.location.search).toContain("search=isco");
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /clear/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
 
     await waitFor(() => {
       expect(box.value).toBe("");
@@ -693,14 +699,8 @@ describe("InventoryPage", () => {
         },
       ),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("Health"));
     expect(
-      within(screen.getByRole("group", { name: "Health options" })).getByRole(
-        "checkbox",
-        {
-          name: "HEALTHY 2",
-        },
-      ),
+      screen.getByRole("button", { name: "Healthy 2" }),
     ).toBeInTheDocument();
   });
 
@@ -759,7 +759,7 @@ describe("InventoryPage", () => {
     expect(vendor.getByRole("checkbox", { name: /^cisco 1$/ })).toBeChecked();
   });
 
-  it("shows all Dell and HP that are available: several values in one dropdown, ANDed with the next", async () => {
+  it("shows all Dell and HP that are available: several values in one dropdown, ANDed with the Available pill", async () => {
     mockRows(() =>
       jsonResponse(
         rowsResponse([
@@ -805,7 +805,7 @@ describe("InventoryPage", () => {
       expect(router.state.location.search).toContain("vendor=hp");
     });
     mirror();
-    pick("Installation", /^Available/);
+    fireEvent.click(screen.getByRole("button", { name: /^Available \d/ }));
     await waitFor(() => {
       expect(router.state.location.search).toContain(
         "openshift_state=AVAILABLE",
@@ -820,13 +820,14 @@ describe("InventoryPage", () => {
     expect(screen.queryByText("dell-installed")).not.toBeInTheDocument();
     expect(screen.queryByText("cisco-free")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Vendor")).toHaveTextContent("dell, hp");
-    // One chip per value; removing one leaves the other.
-    expect(
-      screen.getByRole("button", { name: /Vendor dell/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /Vendor hp/ }),
-    ).toBeInTheDocument();
+    // The button's × drops that one filter and leaves the others.
+    mirror();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Clear Vendor filter" }),
+    );
+    await waitFor(() => {
+      expect(router.state.location.search).toBe("?openshift_state=AVAILABLE");
+    });
   });
 
   it("opens a bookmarked single-value link as one ticked value", async () => {
@@ -835,13 +836,17 @@ describe("InventoryPage", () => {
     renderInventoryPage("/?vendor=cisco&health_overall=HEALTHY");
 
     expect(await screen.findByLabelText("Vendor")).toHaveTextContent("cisco");
-    expect(screen.getByLabelText("Health")).toHaveTextContent("HEALTHY");
+    await screen.findByRole("button", { name: /^Healthy \d/ });
+    expect(screen.getByRole("button", { name: /^Healthy \d/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 
-  it("offers Maintenance as the last entry of the Health dropdown, ANDed with the severities", async () => {
+  it("offers a Maintenance pill, ANDed with the severities", async () => {
     mockRows(() => jsonResponse(rowsResponse(TWO_VENDORS)));
     const { router } = renderInventoryPage("/?health_overall=HEALTHY");
-    await screen.findByLabelText("Health");
+    await screen.findByRole("button", { name: /^Maintenance \d/ });
     // The page edits the live location; a memory router does not update it, so mirror it by hand.
     const mirror = () =>
       window.history.replaceState(null, "", `/${router.state.location.search}`);
@@ -850,21 +855,18 @@ describe("InventoryPage", () => {
       screen.queryByRole("radiogroup", { name: "Maintenance" }),
     ).not.toBeInTheDocument();
 
-    pick("Health", /^Maintenance/);
+    fireEvent.click(screen.getByRole("button", { name: /^Maintenance \d/ }));
     await waitFor(() => {
       expect(router.state.location.search).toBe(
         "?health_overall=HEALTHY&maintenance=true",
       );
     });
-    expect(screen.getByLabelText("Health")).toHaveTextContent(
-      "HEALTHY, Maintenance",
-    );
     expect(
-      screen.getByRole("button", { name: /Maintenance only/ }),
-    ).toBeInTheDocument();
+      screen.getByRole("button", { name: /^Maintenance \d/ }),
+    ).toHaveAttribute("aria-pressed", "true");
     mirror();
 
-    pick("Health", /^Maintenance/);
+    fireEvent.click(screen.getByRole("button", { name: /^Maintenance \d/ }));
     await waitFor(() => {
       expect(router.state.location.search).toBe("?health_overall=HEALTHY");
     });
@@ -918,7 +920,7 @@ describe("InventoryPage", () => {
     expect(screen.queryByText("ucs-cisco-worker-002")).not.toBeInTheDocument();
     expect(screen.queryByText("healthy-003")).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Reason GPU failed/ }),
+      screen.getByRole("button", { name: "Clear Reason filter" }),
     ).toBeInTheDocument();
   });
 
@@ -940,7 +942,9 @@ describe("InventoryPage", () => {
     await screen.findByText("kv-vm-001");
     expect(document.getElementById("filter-type")).toBeInTheDocument();
     expect(screen.queryByText("ocp-dell-worker-001")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Type VM/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Clear Type filter" }),
+    ).toBeInTheDocument();
   });
 
   it("shows only the servers in maintenance when Maintenance alone is ticked", async () => {
@@ -960,7 +964,9 @@ describe("InventoryPage", () => {
 
     expect(await screen.findByText("in-maint")).toBeInTheDocument();
     expect(screen.queryByText("not-in-maint")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Health")).toHaveTextContent("Maintenance");
+    expect(
+      screen.getByRole("button", { name: /^Maintenance \d/ }),
+    ).toHaveAttribute("aria-pressed", "true");
   });
 
   it("Maintenance plus a severity shows that severity's servers that are in maintenance", async () => {
@@ -995,9 +1001,13 @@ describe("InventoryPage", () => {
     mockRows(() => jsonResponse(rowsResponse(TWO_VENDORS)));
     renderInventoryPage("/?maintenance=true&health_overall=CRITICAL");
 
-    expect(await screen.findByLabelText("Health")).toHaveTextContent(
-      "CRITICAL, Maintenance",
-    );
+    await screen.findByRole("button", { name: /^Maintenance \d/ });
+    for (const name of [/^Maintenance \d/, /^Critical \d/]) {
+      expect(screen.getByRole("button", { name })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+    }
   });
 
   it("asks why before putting a server into maintenance, and sends the reason", async () => {

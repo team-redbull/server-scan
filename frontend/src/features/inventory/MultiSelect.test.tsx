@@ -14,12 +14,9 @@ function Harness({ initial = [] as string[] }: { initial?: string[] }) {
   const [selected, setSelected] = useState(initial);
   return (
     <>
-      <label htmlFor="v">Vendor</label>
       <MultiSelect
         id="v"
         label="Vendor"
-        className=""
-        allLabel="All (5)"
         options={OPTIONS}
         selected={selected}
         onToggle={(value) =>
@@ -46,10 +43,10 @@ const box = (name: RegExp) =>
   );
 
 describe("MultiSelect", () => {
-  it("reads All while nothing is ticked, so none means every value", () => {
+  it("reads just its name while nothing is ticked", () => {
     render(<Harness />);
 
-    expect(button()).toHaveTextContent("All (5)");
+    expect(button()).toHaveTextContent(/^Vendor▾$/);
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
   });
 
@@ -79,9 +76,20 @@ describe("MultiSelect", () => {
     render(<Harness initial={["dell", "hp"]} />);
     fireEvent.click(button());
 
-    fireEvent.click(screen.getByRole("button", { name: /Clear/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Clear \(show all\)/ }));
 
-    expect(button()).toHaveTextContent("All (5)");
+    expect(button()).toHaveTextContent(/^Vendor▾$/);
+  });
+
+  it("clears from the button's own ×, without opening the list", () => {
+    render(<Harness initial={["dell"]} />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Clear Vendor filter" }),
+    );
+
+    expect(button()).toHaveTextContent(/^Vendor▾$/);
+    expect(screen.queryByRole("group")).not.toBeInTheDocument();
   });
 
   it("closes on Escape and on a click outside", () => {
