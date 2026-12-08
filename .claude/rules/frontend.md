@@ -179,7 +179,7 @@ Loaded only when a `frontend/` file is open.
   filters grew. In Playwright a pill is `getByRole("group", { name: "Health" })` + a button; a dropdown is `#filter-<name>`.
 - **A server installed in a UPI cluster with `-seed-` in its name shows that name as its MCE, with no Cluster**
   (`rows.ts` `withSeedMce`, 2026-12-09), so the table, sidebar, filters and export agree. By the cluster name, never the
-  server's. A server with a `-seed-` MCE *and* a cluster is not listed or filtered under that MCE (`listedMce`). Inventory page only: the API still returns it as `cluster_name`.
+  server's. Inventory page only: the API still returns it as `cluster_name`.
 - **`HealthSeverity` has five values** — `INFO` was retired 2026-09-13;
   `SEVERITY_GLYPH`, `SEVERITY_ORDER`, `StateBadge`, `HealthBadge` and the
   inventory's Health filter list must stay in step with the enum.

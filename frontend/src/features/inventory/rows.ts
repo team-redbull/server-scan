@@ -137,10 +137,6 @@ function matchesHealth(row: ServerRow, filters: RowFilters): boolean {
 const isSeed = (name: string | null) =>
   name?.toLowerCase().includes("-seed-") ?? false;
 
-/** The MCE a row is listed and filtered under: a `-seed-` MCE lists only its own, cluster-less nodes. */
-const listedMce = (row: ServerRow) =>
-  isSeed(row.mce_name) && row.cluster_name ? null : row.mce_name;
-
 /** A server installed in a `-seed-` UPI cluster shows that name as its MCE, with no cluster. */
 export function withSeedMce(rows: ServerRow[]): ServerRow[] {
   return rows.map((row) =>
@@ -195,7 +191,8 @@ export function filterRows(
       (!filters.nameMismatch || row.openshift_reported_name !== null) &&
       (!filters.contested || row.contested_with !== null) &&
       (!filters.donor || isDonor(row.maintenance)) &&
-      (!filters.mce?.length || filters.mce.includes(listedMce(row) ?? "")) &&
+      (!filters.mce?.length ||
+        (row.mce_name !== null && filters.mce.includes(row.mce_name))) &&
       (!filters.cluster?.length ||
         (row.cluster_name !== null &&
           filters.cluster.includes(row.cluster_name))) &&
@@ -572,8 +569,7 @@ export function clusterFacets(
 ): ClusterFacets {
   const mceCounts: Record<string, number> = {};
   for (const row of filterRows(rows, without(filters, "mce"))) {
-    const mce = listedMce(row);
-    if (mce) count(mceCounts, mce);
+    if (row.mce_name) count(mceCounts, row.mce_name);
   }
   const clusterCounts: Record<string, number> = {};
   for (const row of filterRows(rows, without(filters, "cluster"))) {
@@ -583,8 +579,7 @@ export function clusterFacets(
   const clusterMce = new Map<string, string | null>();
   const mces = new Set<string>();
   for (const row of rows) {
-    const mce = listedMce(row);
-    if (mce) mces.add(mce);
+    if (row.mce_name) mces.add(row.mce_name);
     if (row.cluster_name) {
       clusterMce.set(
         row.cluster_name,

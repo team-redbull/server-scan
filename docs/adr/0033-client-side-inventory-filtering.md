@@ -386,5 +386,4 @@ filter semantics are unchanged, so existing links still work. Guidance read: kee
 with a "Clear all" (PatternFly filters; Twilio Paste filter pattern).
 
 The page also shows a server installed in a UPI cluster with `-seed-` in its name under that name as its MCE, with no
-cluster (`withSeedMce`, operator's request): a seed cluster is an MCE. A server
-reporting a `-seed-` MCE and a cluster is not listed under that MCE. The stored fields and the API are unchanged.
+cluster (`withSeedMce`, operator's request): a seed cluster is an MCE. The stored fields and the API are unchanged.

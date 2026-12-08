@@ -757,17 +757,17 @@ describe("filterRows by mce and cluster", () => {
 });
 
 describe("clusterFacets", () => {
-  it("does not list a server with a cluster under its -seed- MCE", () => {
+  it("lists every server of a -seed- MCE under it, its own nodes and its hosted clusters", () => {
     const rows = withSeedMce([
       row({ id: "node", cluster_name: "ocp-seed-tlv" }),
       row({ id: "agent", mce_name: "ocp-seed-tlv", cluster_name: "hc-1" }),
     ]);
     const f = clusterFacets(rows, {});
-    expect(f.mces.map((o) => [o.name, o.count])).toEqual([["ocp-seed-tlv", 1]]);
+    expect(f.mces.map((o) => [o.name, o.count])).toEqual([["ocp-seed-tlv", 2]]);
     expect(f.hosted.map((o) => o.name)).toEqual(["hc-1"]);
     expect(
       filterRows(rows, { mce: ["ocp-seed-tlv"] }).map((r) => r.id),
-    ).toEqual(["node"]);
+    ).toEqual(["node", "agent"]);
   });
 
   it("shows a -seed- cluster's servers under that MCE with no cluster, whatever their own names", () => {
