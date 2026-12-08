@@ -505,7 +505,7 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-12-09 — new inventory filter bar and a scrolling Confs list, added to PR #59** (ADR-0033 update).
-Branch `feat/inventory-spacing`, which also carries the Redfish refresh speed-up and the "Fetch now" 504 fix (ADR-0016):
+**2026-12-09 — new inventory filter bar and a scrolling Confs list, merged in PR #59** (ADR-0033 update).
+That PR also carried the Redfish refresh speed-up (ADR-0016) and the "Fetch now" 504 fix (ADR-0064):
 still not tried on the slow hardware, and collectors need the new image too. Frontend traps: `.claude/rules/frontend.md`.
 Moved to `docs/notes/session-log.md`: the 2026-12-08 PR #59 entry.

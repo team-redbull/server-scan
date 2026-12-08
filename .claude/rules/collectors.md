@@ -203,7 +203,8 @@ the global and filter on the override, silently.
 - **The PCIe GPU scan never reads a device twice and reads 3 at once** (ADR-0016, 2026-12-08):
   `pcieGpuConcurrency` (1 = serial) also sets the client's `max_connections`; a parallel failure is retried alone.
 - **An `$expand`ed body is trusted only when it holds what the mapper reads** (ADR-0016, 2026-12-08): PCIe needs
-  `Manufacturer` and `Description`, a DIMM capacity, serial and status; otherwise re-read it alone.
+  `Manufacturer` and `Description`, else that device is re-read alone; every DIMM needs capacity, serial and status (or is
+  an empty slot), else all of `Memory` is read member by member.
 - **`REDFISH_STANDALONE`'s `smbios_serial = true`** (ADR-0016, 2026-12-06): on an ATEN-based iLO4-class BMC Redfish's
   `SerialNumber` is the SMBIOS *Version* string, the real serial is only at `POST /cgi/ipmi.cgi` (`aten.py`, login
   fields `name`/`pwd`). Opt-in per host/group/default, never probed otherwise (a wrong-firmware login can count

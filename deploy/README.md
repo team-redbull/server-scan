@@ -905,8 +905,8 @@ since that puts every BMC password within reach of the pod the Route exposes.
 `activeDeadlineSeconds` is a whole-job limit and is not used. A vendor failure is a 503 naming the manager.
 A caller going through the Route would otherwise give up first (Route 30 s, frontend nginx 60 s), so
 `route.timeoutSeconds` (default 300, keep it above the slowest collector timeout) sets the Route's
-`haproxy.router.openshift.io/timeout` (all paths on the host) and a longer `proxy_read_timeout` on the
-`/api/v1/servers/available` path only in `frontend-api-proxy-configmap.yaml`.
+`haproxy.router.openshift.io/timeout` (all paths on the host) and nginx's `proxy_read_timeout`/`proxy_send_timeout`
+on every `/api/` path in `frontend-api-proxy-configmap.yaml` (a slow "Fetch now" needs it too, ADR-0064).
 
 **Do not commit real passwords to `values.yaml`.** Pass them at install
 time (`--set collectors.ucsManager.password=...`), from a values file kept

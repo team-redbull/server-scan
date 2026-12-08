@@ -379,7 +379,7 @@ The Type dropdown (2026-11-17) is removed from the filter row at the operator's 
 ### 2026-12-09 update: pills and compact filter buttons
 
 The labelled grid of eleven dropdowns, all reading "All (1000)", hid what was filtered and gave Search the width of one
-dropdown (operator's complaint). Search is now full width; Health, Maintenance, Donor and Installation are one-click
+dropdown (operator's complaint). Search now has its own row, beside the count and Export; Health, Maintenance, Donor and Installation are one-click
 pills; the other filters are compact buttons that name their picked values. Every dropdown stays visible: a
 "+ More filters" disclosure was built and removed the same day at the operator's request. URL parameters, counts and
 filter semantics are unchanged, so existing links still work. Guidance read: keep applied filters visible and removable,
