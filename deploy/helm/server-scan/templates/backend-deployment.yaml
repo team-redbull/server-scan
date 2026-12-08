@@ -36,10 +36,10 @@ spec:
       {{- $aciBcsCA := and $aciLiveOn (not (empty $aci.bcsCaPem)) }}
       {{- $aciIdracCA := and $aciLiveOn (not (empty $aci.idracCaPem)) }}
       {{- /* "Fetch now" for standalone Redfish (off by default): puts BMC passwords in this pod (ADR-0064). */}}
-      {{- $rf := $recheck.redfish | default dict }}
+      {{- $rf := $recheck.redfishStandalone | default dict }}
       {{- $rfCredentials := ternary $rf.credentialsSecret "server-scan-redfish-credentials" (hasKey $rf "credentialsSecret") }}
       {{- if and $rf.enabled $rf.caBundleConfigMap $aciIdracCA }}
-      {{- fail "recheck.redfish.caBundleConfigMap and aci.idracCaPem both set INVENTORY_REDFISH_CA_BUNDLE: put every CA in one of them and leave the other empty." }}
+      {{- fail "recheck.redfishStandalone.caBundleConfigMap and aci.idracCaPem both set INVENTORY_REDFISH_CA_BUNDLE: put every CA in one of them and leave the other empty." }}
       {{- end }}
       containers:
         - name: api

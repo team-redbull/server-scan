@@ -438,14 +438,15 @@ recheck:
   intersightReadTimeoutSeconds: 60
   # "Fetch now" (and the /servers/available live recheck) for standalone Redfish servers.
   # OFF by default: turning it on puts every BMC password in the Route-exposed API pod (ADR-0064).
-  redfish:
+  redfishStandalone:
     enabled: false
     # The fleet file. The default is the ConfigMap the `server-scan-collectors` hub release
     # creates (`fullnameOverride: server-scan`), so there is one file to maintain.
     inventoryConfigMap: server-scan-redfish-inventory
     # Or give this chart its own copy (TOML, no passwords); it then wins over the ConfigMap.
     inventoryToml: ""
-    # Per-host logins, the collectors release's Secret by default. Set "" when the whole
+    # Per-host logins. The default is the Secret the collectors release renders from its
+    # `collectors.redfishStandalone.credentialsFile`. Set "" when the whole
     # fleet shares INVENTORY_REDFISH_USERNAME/_PASSWORD from `credentialsSecret` above.
     credentialsSecret: server-scan-redfish-credentials
     caBundleConfigMap: ""

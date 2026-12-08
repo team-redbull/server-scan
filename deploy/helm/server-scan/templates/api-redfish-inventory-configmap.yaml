@@ -1,8 +1,8 @@
 {{- /*
 This chart's own Redfish inventory for the API's live reads (ADR-0064), only when
-`recheck.redfish.inventoryToml` is set; otherwise the collectors release's ConfigMap is mounted.
+`recheck.redfishStandalone.inventoryToml` is set; otherwise the collectors release's ConfigMap is mounted.
 */}}
-{{- $rf := (.Values.recheck | default dict).redfish | default dict }}
+{{- $rf := (.Values.recheck | default dict).redfishStandalone | default dict }}
 {{- if and $rf.enabled $rf.inventoryToml }}
 apiVersion: v1
 kind: ConfigMap
