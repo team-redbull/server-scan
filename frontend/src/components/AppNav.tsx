@@ -58,8 +58,8 @@ export function AppNav() {
       <div className="mx-auto flex max-w-7xl items-center gap-6 px-8">
         {/* `-ml-*` pulls the logo outside the container's `px-8`; `h-*` on
             the img sizes it and the wrapper's `gap-*` spaces it. */}
-        <Link to="/" className="-ml-2 flex shrink-0 items-center py-1">
-          <img src="/redbull-logo.svg" alt="Red Bull" className="h-14 w-auto" />
+        <Link to="/" className="-ml-2 flex shrink-0 items-center">
+          <img src="/redbull-logo.svg" alt="Red Bull" className="h-16 w-auto" />
         </Link>
         {links.map((link) => {
           const isActive =
