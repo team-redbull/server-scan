@@ -88,6 +88,31 @@ export function shrinkToFit(
   return widths;
 }
 
+/** The Name cell's hover copy button and its gap. */
+const NAME_EXTRA = 32;
+
+/** The share of names Name fits on one line; a few outliers wrap instead of widening it for all. */
+const NAME_FIT = 0.95;
+
+/** What Name needs for all but the fleet's longest names to sit on one line. */
+export function fitNameWidth(rows: readonly ServerRow[], measure: MeasureText): number {
+  const widths = rows.map((row) => measure(row.name)).sort((a, b) => a - b);
+  const typical = widths[Math.ceil(widths.length * NAME_FIT) - 1] ?? 0;
+  return Math.ceil(typical + CELL_PADDING + NAME_EXTRA);
+}
+
+/**
+ * The px each other column gains, so room Name does not need is shared instead of left after it.
+ *
+ * @param others The summed width of every column but Name.
+ * @param columns How many of them take a share.
+ * @param name What Name needs, from `fitNameWidth`.
+ * @param box The table box's width in px; 0 (not measured yet) means no share.
+ */
+export function slackPerColumn(others: number, columns: number, name: number, box: number): number {
+  return Math.max(0, Math.floor((box - others - Math.max(name, nameMin(box))) / columns));
+}
+
 /**
  * The table's minimum width: every column at its width plus Name's minimum.
  *

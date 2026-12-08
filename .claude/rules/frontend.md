@@ -61,6 +61,9 @@ Loaded only when a `frontend/` file is open.
   the top. A Zone column (64 px, `—` when unset, sortable like BMC, unzoned last both ways) sits between BMC and Installation. Name's floor is `NAME_MIN_WIDE` (250)
   once the table box is 1100 px or more, else `NAME_MIN` (220); re-measure in Chromium at 1280/1440/1920 after any new column.
   The 1440 px figures in the next bullets predate this.
+- **Spare table width is shared, not left after Name** (2026-12-08): `fitNameWidth` sizes Name to the 95th percentile of the
+  fleet's names (the longest few wrap; sizing to the longest changed nothing), `slackPerColumn` splits the rest over every column but
+  Name and the refresh icon. Zero below about 1500 px of window.
 - **The inventory table has no width to spare at 1440px** — with the MCE
   column showing it overflowed its wrapper by ~14px (measured 2026-09, under `table-layout: auto`; since 2026-11-26 the row is sized to the box, so a new column now costs Name and the wrapped columns their width). A new column
   pushes Maintenance off-screen (a `Seen` column was built, measured and
