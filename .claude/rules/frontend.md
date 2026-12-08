@@ -85,7 +85,7 @@ Loaded only when a `frontend/` file is open.
   Overview shows both, and the XLSX export has both columns; there is no edit control yet, only the admin endpoints. The switch-pair zone (ADR-0075) has no UI at all; its two event types are in `WRITTEN_EVENT_TYPES` ("Switches a + b: zone none -> az1").
 - **`server_type` (`physical`|`vm`) is derived from the vendor** (`server_type_of`, only `KUBEVIRT` is `vm`), never stored:
   on `ServerRow`/`ServerDetail` and shown under the model on the detail page. It has a **Type dropdown** again since 2026-12-02 (operator's call; it was removed 2026-11-24): ticks `?server_type=` like the other
-  filters, so the filter row held nine dropdowns (eleven since the Zone and Conf type dropdowns of 2026-12-06, ADR-0074; measured at 1440 the same day in Chromium: one row, 100 px each, no clipped label, no sideways page scroll); a Sites card's Physical/VM/vendor rows are links even at 0 (an empty list, not the card's own link).
+  filters, so the filter row held nine dropdowns (eleven since the Zone and Conf type dropdowns of 2026-12-06, ADR-0074; on one row they were 77 px each and every value was cut at 1440: the 2026-12-06 "100 px" figure was measured before the rows and sidebar had loaded, so wait for a table row before measuring); a Sites card's Physical/VM/vendor rows are links even at 0 (an empty list, not the card's own link).
 - **The inventory table scrolls inside its own box and the page does not** (2026-11-18, `InventoryTable`): the wrapper is
   `relative overflow-auto overscroll-contain` with a `maxHeight` of `innerHeight` minus its absolute top minus everything under it
   (the rest of its column, `main`'s bottom padding, the footer), re-measured on resize and by a `ResizeObserver` on the column, never from
@@ -135,7 +135,7 @@ Loaded only when a `frontend/` file is open.
   A click also fires `lib/toast.ts`'s `showToast` ("Copied <name>", bottom right); `Toaster` is
   mounted once in `AppLayout` and is `aria-hidden` because the button's own live region announces it.
 - **The inventory search has three forms** (`parseSearch`, ADR-0046): plain substring, `"exact"`,
-  `/regex/`; a bad regex sets an error under the box and keeps every row. **The box owns its text in
+  `/regex/`; it also matches `ServerRow.fabrics` (fabric interconnect names, 2026-12-08; the UCS domain name, none from Intersight); a bad regex sets an error under the box and keeps every row. **The box owns its text in
   local state and the URL follows it after the 300 ms debounce** (2026-11-11): a box whose `value` was the
   URL's `?search=` went through an async router round trip per key, so deleting mid-text threw the caret to
   the end and fast typing lost characters (`1.2.3.4` became `?search=4`). The URL only flows back into the box
@@ -168,7 +168,7 @@ Loaded only when a `frontend/` file is open.
   server never looked up has no status and matches no option. The detail page's Warranty line reads the window from
   `ServerDetail.warranty_expiring_days`, never the fleet query.
 - **The inventory's filter block is one unit in the table's column**
-  (2026-09-21): Search and the eight dropdowns on one row, the toggles
+  (2026-09-21): Search and the eleven dropdowns in a grid of two rows of six (three columns below `lg`, 2026-12-08), the toggles
   beneath, then the "Filtered by" chips — left and right edges equal to
   the table's (measured 240/1408 px at 1440), with the sidebar beside it.
   It is not above the sidebar; do not move Search back into a separate

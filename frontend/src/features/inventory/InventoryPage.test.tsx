@@ -540,7 +540,7 @@ describe("InventoryPage", () => {
       expect(screen.getByText("ucs-cisco-worker-002")).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByPlaceholderText("Name, serial, leaf…"), {
+    fireEvent.change(screen.getByPlaceholderText("Name, serial, leaf, FI…"), {
       target: { value: "isco" },
     });
     await vi.advanceTimersByTimeAsync(300);
@@ -559,7 +559,7 @@ describe("InventoryPage", () => {
       expect(screen.getByText("ucs-cisco-worker-002")).toBeInTheDocument();
     });
     const box = screen.getByPlaceholderText<HTMLInputElement>(
-      "Name, serial, leaf…",
+      "Name, serial, leaf, FI…",
     );
     fireEvent.change(box, { target: { value: "isco" } });
     await waitFor(() => {

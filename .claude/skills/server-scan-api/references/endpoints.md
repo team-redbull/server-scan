@@ -42,7 +42,7 @@ Weak ETag: send `If-None-Match` to get a bodiless 304 when nothing changed.
 `ServerRow`: `id, name, vendor, server_type (physical|vm; vm = a KubeVirt VM), model, site_id, zone, conf_type, source_provider, installation_type, health,
 health_reasons[] ({severity, message, policy_key, policy_name}: each fired policy, message = its policy name when it has none; empty for HEALTHY),
 maintenance, reservation, openshift_state, cluster_name, mce_name, openshift_reported_name,
-contested_with, profile_template_name, last_seen_at, stale, reachable, serial, bmc_host, macs[], leaves[], aci_macs[], warranty_found, warranty_expires_on`.
+contested_with, profile_template_name, last_seen_at, stale, reachable, serial, bmc_host, macs[], fabrics[] (fabric interconnect / UCS domain names; empty for Intersight and non-Cisco), leaves[], aci_macs[], warranty_found, warranty_expires_on`.
 Warranty (ADR-0070): `warranty_found` null = never looked up (a VM, warranty off), false = no record for the serial;
 `warranty_expires_on` is an ISO date, null when the record's date was empty. Expired / expiring is computed by the
 caller against today and `warranty_expiring_days`; it is never part of `health`. There is no server-side warranty filter: use `jq`.

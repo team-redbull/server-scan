@@ -344,6 +344,7 @@ class ServerRow(BaseModel):
     bmc_host: str | None
     macs: list[str]
     # ACI leaf names and the MACs the job looked up, for search; empty unless it scanned the server.
+    fabrics: list[str] = Field(default_factory=list)
     leaves: list[str] = Field(default_factory=list)
     aci_macs: list[str] = Field(default_factory=list)
     # ADR-0070: None = never looked up; found False = no record; expires None = date not read.
@@ -402,6 +403,13 @@ class ServerRow(BaseModel):
             serial=doc["identity"].get("serial"),
             bmc_host=(network.get("bmc") or {}).get("host"),
             macs=[mac for iface in network.get("interfaces") or [] if (mac := iface.get("mac"))],
+            fabrics=sorted(
+                {
+                    name
+                    for a in (doc.get("connectivity") or {}).get("attachments") or []
+                    if (name := a.get("fabric_name"))
+                }
+            ),
             leaves=sorted({leaf for n in nics if (leaf := n.get("leaf"))}),
             aci_macs=[
                 mac for n in nics for k in ("switch_port_mac", "server_mac") if (mac := n.get(k))

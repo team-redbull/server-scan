@@ -162,6 +162,7 @@ export interface ServerRow {
   bmc_host: string | null;
   macs: string[];
   /** ACI leaf names and looked-up MACs (Dell, scanned by the ACI job), for search. */
+  fabrics?: string[];
   leaves?: string[];
   aci_macs?: string[];
   /** ADR-0070: null = never looked up (a VM, no serial); false = no warranty document. */

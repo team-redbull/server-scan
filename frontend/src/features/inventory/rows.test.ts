@@ -398,6 +398,25 @@ describe("searchRows", () => {
     }
   });
 
+  it("finds every server connected to a fabric interconnect", () => {
+    const rows = [
+      row({ name: "cisco-1", fabrics: ["FI-TLV-12"] }),
+      row({ name: "cisco-2", fabrics: ["fi-tlv-12", "fi-tlv-13"] }),
+      row({ name: "cisco-3", fabrics: ["fi-tlv-120"] }),
+      row({ name: "dell-1" }),
+    ];
+
+    expect(searchRows(rows, "fi-tlv-12").map((r) => r.name)).toEqual([
+      "cisco-1",
+      "cisco-2",
+      "cisco-3",
+    ]);
+    expect(searchRows(rows, '"fi-tlv-12"').map((r) => r.name)).toEqual([
+      "cisco-1",
+      "cisco-2",
+    ]);
+  });
+
   it("matches the same fields the API's token search indexes (vendor and site included)", () => {
     expect(searchRows(FLEET, "cisco").map((r) => r.name)).toEqual(["srv-2"]);
     expect(searchRows(FLEET, "tlv")).toHaveLength(2);

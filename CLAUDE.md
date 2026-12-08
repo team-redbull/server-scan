@@ -508,4 +508,5 @@ handoff.
 **2026-12-08 — fix: `nodes-status` truncated `ocp-c2.1-...` hostnames to `ocp-c2` (ADR-0024 update).**
 Branch `fix/dotted-conf-hostname`. Needs each `nodes-status` release (and KubeVirt collectors, which share `clean_hostname`) on the new image.
 Same branch: `parse_conf_type` now reads a single letter suffix as part of the conf type (`c2.2d`, `c206d`; ADR-0074).
-Moved to `docs/notes/session-log.md`: the 2026-12-06 entry (PR #57).
+Also on it: the inventory filters are two rows of six (they were cut at 1440), and search finds a fabric interconnect's servers
+(`ServerRow.fabrics`; UCS domain name only, Intersight has none). Moved to `docs/notes/session-log.md`: the 2026-12-06 entry (PR #57).

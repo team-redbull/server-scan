@@ -18,7 +18,7 @@ site/manager references, tags, the BMC's own address
 finds it), and both the colon-form and bare-hex form of every MAC (so
 `aa:bb:cc:dd:ee:ff` and `aabbccddeeff` both find the same server —
 bare-hex is how the existing `map-pxe` boot scripts key on MACs), and
-the ACI leaf names and switch-port MACs of a scanned Dell server.
+fabric interconnect names, and the ACI leaf names and switch-port MACs of a scanned Dell server.
 """
 
 from __future__ import annotations
@@ -87,6 +87,12 @@ def build_search_tokens(server: Server) -> list[str]:
 
     if server.network.bmc.host:
         _add(tokens, server.network.bmc.host)
+
+    # The fabric interconnect (UCS domain) it hangs off, so `fi-tlv-12` finds its servers.
+    for fabric_name in sorted(
+        {a.fabric_name for a in server.connectivity.attachments if a.fabric_name}
+    ):
+        _add(tokens, fabric_name)
 
     # Where the ACI job found it: the leaf's name (so `leaf-625` and `625`) and the port MACs.
     for nic in server.aci.nics[:8] if server.aci else []:

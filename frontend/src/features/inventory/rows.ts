@@ -214,6 +214,8 @@ function searchFields(row: ServerRow): string[] {
     // The MCE an install is headed for, so searching that cluster finds the
     // machines going to it — not only the ones already installed there.
     row.reservation.mce_cluster,
+    // Its fabric interconnects (UCS domain), so `fi-tlv-12` finds their servers.
+    ...(row.fabrics ?? []),
     // The ACI leaf switches it is cabled to, so `leaf-625` finds their servers.
     ...(row.leaves ?? []),
   ];

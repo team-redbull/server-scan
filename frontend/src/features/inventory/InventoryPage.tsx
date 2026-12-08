@@ -80,7 +80,7 @@ function FilterField({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-1 flex-col text-xs font-medium text-[var(--text-secondary)]">
+    <div className="flex min-w-0 flex-col text-xs font-medium text-[var(--text-secondary)]">
       <label htmlFor={id}>{label}</label>
       {children}
     </div>
@@ -595,8 +595,9 @@ export function InventoryPage() {
             >
               {/* Search and the selects share one row and shrink to fit, so a wide
             count can never wrap one under another; the toggles own row two. */}
-              <div className="flex items-end gap-3">
-                <label className="flex min-w-0 flex-[1.4] flex-col text-xs font-medium text-[var(--text-secondary)]">
+              {/* Search and the eleven dropdowns: two rows of six, so no value is cut. */}
+              <div className="grid grid-cols-3 items-end gap-x-3 gap-y-2 lg:grid-cols-6">
+                <label className="flex min-w-0 flex-col text-xs font-medium text-[var(--text-secondary)]">
                   Search
                   <input
                     type="text"
@@ -604,7 +605,7 @@ export function InventoryPage() {
                     onChange={(e) => {
                       setSearchInput(e.target.value);
                     }}
-                    placeholder="Name, serial, leaf…"
+                    placeholder="Name, serial, leaf, FI…"
                     title={
                       'Plain text matches anywhere. "10.0.0.1" in quotes must equal the whole value. /10\\.0\\.0\\.(1|13)$/ between slashes is a regular expression.'
                     }

@@ -339,6 +339,10 @@ documents. `--epoch auto` is `floor(unix_time / 21600) % 8`.
   (MACs in both colon and bare-hex forms, so a PXE-script-style bare MAC and a colon-form MAC find
   the same server).
 
+  Search also covers a server's fabric interconnect names (`connectivity.attachments[].fabric_name`), so `?search=fi-tlv-12`
+  and the inventory box list that fabric's servers. UCS reports the domain's name, shared by FI-A and FI-B; Intersight reports
+  none. `search_tokens` picks it up on a document's next ingest; `/servers/rows` has it at once (`fabrics`).
+
   Each value contributes **every suffix of itself that starts at a word
   boundary**, not its bare parts, so an anchored query still finds a
   fragment from the middle of a structured name: `cisco-m6` finds
