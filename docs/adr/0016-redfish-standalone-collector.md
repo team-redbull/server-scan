@@ -1382,3 +1382,14 @@ devices, deduplicated only after both reads.
 
 Three is a judgment, not a vendor figure, and none of this has run against the reporting hardware yet.
 
+## Update (2026-12-08, continued): one `$expand` where it returns whole resources
+
+Operator's probes: Dell iDRAC (R660, XE9780) `$expand` PCIe and Memory completely; a DGX H100 (AMI) `$expand`es 133
+PCIe members in 25 s with `Description` on none and `Manufacturer` on 18. Memory `$expand` was complete on all.
+
+- Where `ExpandQuery.NoLinks` is advertised, the chassis collection is read first, so a whole answer saves every
+  per-device read. An expanded member lacking `Manufacturer` or `Description` is re-read alone: both are needed to
+  recognise a GPU, and accepting such a body missed one silently.
+- `Memory` is read `$expand`ed; unless every member is an empty slot or has capacity, serial and status, the old
+  member-by-member read runs instead.
+

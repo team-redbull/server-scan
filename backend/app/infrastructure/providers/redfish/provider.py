@@ -57,6 +57,7 @@ from app.infrastructure.providers.redfish.mapping import (
     gpus_from_pcie_devices,
     gpus_from_processors,
     has_only_gpu_processors,
+    is_absent,
     is_gpu_processor,
     pcie_device_refs,
     psus_from_supplies,
@@ -80,6 +81,8 @@ UNEXPECTED_MARKER = SERVER_FAILED_MARKER
 _TREE_ABSENT_STATUSES = frozenset({404, 501, 503})
 
 _PCIE_SELECT = "$select=Manufacturer,Description,Status"
+
+_EXPAND = "$expand=.($levels=1)"
 
 # Failures `_collect_host` classifies; a per-system handler must let them through.
 _HOST_LEVEL_ERRORS = (RedfishAuthError, RedfishTlsError, RedfishUnreachableError, TimeoutError)
@@ -162,6 +165,21 @@ def reason_from_error(message: str) -> UnreachableReason:
     return UnreachableReason.PROTOCOL_ERROR
 
 
+def _is_whole_dimm(member: object) -> bool:
+    """
+    Whether an `$expand`ed `Memory` member carries what the mapper reads.
+
+    Args:
+        member (object): One entry of `Members`.
+
+    Returns:
+        bool: True for an empty slot, or a DIMM with its size, serial and status.
+    """
+    if not isinstance(member, dict) or "@odata.type" not in member:
+        return False
+    return is_absent(member) or {"CapacityMiB", "SerialNumber", "Status"} <= member.keys()
+
+
 def _pcie_scan_query(service_root: dict[str, Any]) -> str:
     """
     Build the query string a `PCIeDevices` scan uses, narrowed to what the BMC advertises.
@@ -182,7 +200,7 @@ def _pcie_scan_query(service_root: dict[str, Any]) -> str:
     expand = protocol.get("ExpandQuery")
     expand = expand if isinstance(expand, dict) else {}
     if expand.get("NoLinks"):
-        return f"?$expand=.($levels=1)&{_PCIE_SELECT}"
+        return f"?{_EXPAND}&{_PCIE_SELECT}"
     return f"?{_PCIE_SELECT}"
 
 
@@ -815,7 +833,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
             override_name=target.name,
             processors=processors,
             drives=await self._drives(client, storage),
-            dimms=await self._optional(client, system, "Memory"),
+            dimms=await self._memory(client, system),
             interfaces=await self._optional(client, system, "EthernetInterfaces"),
             bmc_mac=bmc_mac,
             storage_controllers=storage_controllers,
@@ -943,6 +961,36 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
             return None
         else:
             return members
+
+    async def _memory(self, client: Any, system: dict[str, Any]) -> list[dict[str, Any]] | None:
+        """
+        Read `Memory` in one `$expand`ed request where that returns whole DIMMs, else one by one.
+
+        Args:
+            client (Any): The authenticated client.
+            system (dict[str, Any]): The owning `ComputerSystem`.
+
+        Returns:
+            list[dict[str, Any]] | None: The DIMMs, or None if unread.
+        """
+        link = system.get("Memory")
+        path = link.get("@odata.id") if isinstance(link, dict) else None
+        if path and _EXPAND in _pcie_scan_query(client.service_root):
+            try:
+                dimms: list[Any] = []
+                page = await client.get(f"{validate_odata_id(path)}?{_EXPAND}")
+                while True:
+                    dimms.extend(page.get("Members", []) or [])
+                    next_link = page.get("Members@odata.nextLink")
+                    if not next_link:
+                        break
+                    page = await client.get(validate_odata_id(next_link))
+            except (RedfishForbiddenError, RedfishProtocolError, RedfishUnreachableError) as exc:
+                _warn("redfish.memory_expand_failed", path=path, error=str(exc))
+            else:
+                if dimms and all(_is_whole_dimm(dimm) for dimm in dimms):
+                    return dimms
+        return await self._optional(client, system, "Memory")
 
     async def _drives(
         self, client: Any, controllers: list[dict[str, Any]] | None
@@ -1333,8 +1381,12 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
 
         direct_refs = pcie_device_refs(system)
         read: set[str] = set()
-        if direct_refs:
-            refs = direct_refs[:max_devices]
+
+        async def from_system() -> None:
+            nonlocal truncated
+            unread = [ref for ref in direct_refs or () if ref not in read]
+            refs = unread[: max(0, max_devices - len(found))]
+            truncated = truncated or len(unread) > len(refs)
             for ref, device in zip(refs, await self._fetch_devices(client, refs), strict=True):
                 if isinstance(device, RedfishError):
                     _warn("redfish.resource_skipped", resource=ref, error=str(device))
@@ -1342,31 +1394,35 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
                 key = str(device.get("@odata.id") or ref)
                 found[key] = device
                 read.update((ref, key))
-            truncated = truncated or len(direct_refs) > max_devices
 
-        remaining = max_devices - len(found)
-        if remaining > 0:
-            chassis = await self._chassis(client, system)
-            if chassis is not None:
-                link = chassis.get("PCIeDevices")
-                path = link.get("@odata.id") if isinstance(link, dict) else None
-                if path:
-                    try:
-                        collected, collection_truncated = await self._paged_members(
-                            client, validate_odata_id(path), max_members=remaining, skip=read
-                        )
-                    except (
-                        RedfishForbiddenError,
-                        RedfishProtocolError,
-                        RedfishUnreachableError,
-                    ) as exc:
-                        _warn("redfish.resource_skipped", resource=path, error=str(exc))
-                    else:
-                        for device in collected:
-                            key = str(device.get("@odata.id") or "")
-                            if key:
-                                found[key] = device
-                        truncated = truncated or collection_truncated
+        async def from_chassis() -> None:
+            nonlocal truncated
+            remaining = max_devices - len(found)
+            chassis = await self._chassis(client, system) if remaining > 0 else None
+            link = chassis.get("PCIeDevices") if chassis else None
+            path = link.get("@odata.id") if isinstance(link, dict) else None
+            if not path:
+                return
+            try:
+                collected, cut = await self._paged_members(
+                    client, validate_odata_id(path), max_members=remaining, skip=read
+                )
+            except (RedfishForbiddenError, RedfishProtocolError, RedfishUnreachableError) as exc:
+                _warn("redfish.resource_skipped", resource=path, error=str(exc))
+                return
+            truncated = truncated or cut
+            for device in collected:
+                key = str(device.get("@odata.id") or "")
+                if key:
+                    found[key] = device
+                    read.add(key)
+
+        # The collection goes first only where one `$expand` can answer for most devices.
+        passes = [from_system, from_chassis]
+        if _EXPAND in _pcie_scan_query(client.service_root):
+            passes.reverse()
+        for scan in passes:
+            await scan()
 
         if not found and not direct_refs:
             return None
@@ -1475,7 +1531,9 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
                     break
                 if not isinstance(member, dict) or (skip and member.get("@odata.id") in skip):
                     continue
-                if "@odata.type" in member:
+                # A GPU is told by both fields; some BMCs `$expand` bodies that lack them.
+                whole = member.get("Manufacturer") and member.get("Description")
+                if "@odata.type" in member and (whole or not member.get("@odata.id")):
                     members.append(member)
                 else:
                     links.append(member.get("@odata.id"))

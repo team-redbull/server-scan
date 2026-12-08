@@ -1510,3 +1510,60 @@ class TestPcieScanCost:
         client._login = login  # ty: ignore[invalid-assignment]
         await asyncio.gather(*(client._reauthenticate("old", "/d") for _ in range(5)))
         assert len(logins) == 1
+
+
+class TestExpandIsTrustedOnlyWhenWhole:
+    """Some BMCs `$expand` into bodies missing the fields the mapper reads."""
+
+    @pytest.mark.parametrize(("whole", "device_reads"), [(True, 0), (False, 1)])
+    async def test_an_expanded_gpu_is_reread_only_when_fields_are_missing(
+        self, whole: bool, device_reads: int
+    ) -> None:
+        path = "/redfish/v1/Chassis/Self/PCIeDevices/0"
+        resources = _with_pcie_devices(
+            minimal_service(), devices={path: _pcie_gpu(path)}, expand_advertised=True
+        )
+        if not whole:
+            collection = resources["/redfish/v1/Chassis/Self/PCIeDevices"]
+            collection["Members"] = [
+                {k: v for k, v in m.items() if k != "Description"} for m in collection["Members"]
+            ]
+        resources["/redfish/v1/Systems/1"]["PCIeDevices"] = [{"@odata.id": path}]
+        with RedfishFixture(resources) as fixture:
+            servers = await _collect(_provider(fixture.port, pcie_gpu_detection=True))
+        reads = [p.split("?")[0] for _, p in fixture.requests]
+        assert reads.count(path) == device_reads
+        assert len(servers[0].gpus or ()) == 1
+
+    @pytest.mark.parametrize(("whole", "requests"), [(True, 1), (False, 3)])
+    async def test_memory_is_one_request_when_the_dimms_come_whole(
+        self, whole: bool, requests: int
+    ) -> None:
+        dimm = {
+            "@odata.id": "/redfish/v1/M/1",
+            "@odata.type": "#Memory.v1_0_0.Memory",
+            "CapacityMiB": 1024,
+            "SerialNumber": "S1",
+            "Status": {"State": "Enabled"},
+        }
+        calls: list[str] = []
+
+        class Bmc:
+            def __init__(self) -> None:
+                self.service_root = {
+                    "ProtocolFeaturesSupported": {"ExpandQuery": {"NoLinks": True}}
+                }
+
+            async def get(self, path: str) -> dict[str, Any]:
+                calls.append(path)
+                member = dimm if whole else {"@odata.id": dimm["@odata.id"]}
+                return {"Members": [member]}
+
+            async def get_collection(self, path: str) -> list[dict[str, Any]]:
+                calls.append(path)
+                calls.append(str(dimm["@odata.id"]))
+                return [dimm]
+
+        system = {"Memory": {"@odata.id": "/redfish/v1/M"}}
+        assert await _provider(1)._memory(Bmc(), system) == [dimm]
+        assert len(calls) == requests

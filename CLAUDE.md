@@ -506,6 +506,7 @@ When you finish yours, move this entry to the top of
 handoff.
 
 **2026-12-08 — fix: slow PCIe GPU scan and the 60 s proxy 504 on "Fetch now"; inventory spacing and logo.**
-Branch `feat/inventory-spacing`. Each PCIe device is read once, 3 at a time (`pcieGpuConcurrency`, ADR-0016), not yet
+Branch `feat/inventory-spacing`. Each PCIe device is read once, 3 at a time (`pcieGpuConcurrency`, ADR-0016); `$expand` is used for PCIe and memory
+where it returns whole bodies. Not yet
 tried on the slow hardware; `/api/` in the frontend nginx waits `route.timeoutSeconds`. Collectors need the new image too.
 Moved to `docs/notes/session-log.md`: the PR #58 entry.
