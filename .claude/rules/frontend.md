@@ -61,6 +61,9 @@ Loaded only when a `frontend/` file is open.
   the top. A Zone column (64 px, `—` when unset, sortable like BMC, unzoned last both ways) sits between BMC and Installation. Name's floor is `NAME_MIN_WIDE` (250)
   once the table box is 1100 px or more, else `NAME_MIN` (220); re-measure in Chromium at 1280/1440/1920 after any new column.
   The 1440 px figures in the next bullets predate this.
+- **Spare table width is shared, not left after Name** (2026-12-08): `fitNameWidth` sizes Name to the 95th percentile of the
+  fleet's names (the longest few wrap; sizing to the longest changed nothing), `slackPerColumn` splits the rest over every column but
+  Name and the refresh icon. Zero below about 1500 px of window.
 - **The inventory table has no width to spare at 1440px** — with the MCE
   column showing it overflowed its wrapper by ~14px (measured 2026-09, under `table-layout: auto`; since 2026-11-26 the row is sized to the box, so a new column now costs Name and the wrapped columns their width). A new column
   pushes Maintenance off-screen (a `Seen` column was built, measured and
@@ -98,7 +101,7 @@ Loaded only when a `frontend/` file is open.
   blank scroll (hence `relative`); `ClusterSidebar` can be the taller item of the flex row, so it reserves the same bottom room (padding +
   footer) and `below` is measured on the table's column, not `main`; and a window under about 600 px tall keeps the 240 px minimum, so the
   page scrolls a little. The sticky `thead` now pins inside the box. `e2e/inventory.spec.ts` guards it (page height <= window, wheel
-  scrolls the box, not the page). The measuring is `lib/useFillViewport` (ref + `style`), shared with `/events` (`EventTimeline fill`,
+  scrolls the box, not the page). The measuring is `lib/useFillViewport` (ref + `style`), shared with `/confs` (2026-12-09) and `/events` (`EventTimeline fill`,
   sticky `thead`; the per-server History tab does not pass `fill`). Spacing under the table is deliberately tight (`main` `pb-1`,
   pager `mt-2`, footer `pt-1 pb-3`): the operator asked for the table to run close to the copyright line.
 - **The Clusters page (`/clusters`, ADR-0067) is admin only** (nav link, `AdminGate title=`, and `useClusterJobsQuery` is `enabled` only for an admin, so a viewer's banner makes no request). It lists membership jobs from `GET /openshift/clusters`, client-side: a count ("N clusters", "X of N" when filtered), a type filter (cluster nodes / MCE agents), a status filter (reporting / not reporting), a case-insensitive name search, and the order most servers held first, ties alphabetical; a job silent past the API's
@@ -144,14 +147,10 @@ Loaded only when a `frontend/` file is open.
   URL's `?search=` went through an async router round trip per key, so deleting mid-text threw the caret to
   the end and fast typing lost characters (`1.2.3.4` became `?search=4`). The URL only flows back into the box
   when something else changed it (chip, Clear filters, a pasted link). jsdom cannot reproduce the caret jump
-  (a unit test passed on the broken code), so the guard is the `inventory.spec.ts` e2e. **The eight filters (Vendor, Source,
-  Site, Classification, Installation, Health, Reason, Warranty) are `MultiSelect` dropdowns** taking several values (repeated URL
+  (a unit test passed on the broken code), so the guard is the `inventory.spec.ts` e2e. **The dropdown filters are `MultiSelect` buttons** taking several values (repeated URL
   params, OR within, AND across; ADR-0033 2026-10-12): a tick is applied to the live URL via `toggleMulti`, never
-  to the rendered list, and an E2E clicks `#filter-<name>` then a checkbox in the group named `"<Label> options"`
-  (not `selectOption`; the group's name differs from the button's so `getByLabel` stays unique). **Maintenance
-  is the last entry of the Health dropdown again** (2026-11-05, ADR-0046 update; the Include / Hide / Only
-  control of 2026-10-25 is gone): ticking it sets `maintenance=true` (the Sites cards link it) and it is
-  ANDed with any severity ticked, so Critical + Maintenance is the critical servers in maintenance. A URL's
+  to the rendered list. **Health, Maintenance and Installation are pills** (2026-12-09): Maintenance sets
+  `maintenance=true` (the Sites cards link it) and is ANDed with any severity pressed. A URL's
   `maintenance=exclude` still hides them, but no control sets it. Its count ignores the maintenance filter
   itself (`dropdownFacetCounts`), every other count follows it. **A ticked
   severity excludes servers in maintenance** (`rows.ts` `matchesHealth`; Healthy only 2026-11-11, every severity 2026-11-17,
@@ -164,19 +163,23 @@ Loaded only when a `frontend/` file is open.
 - **The Reason dropdown filters on fired policies by `policy_key`** (`?reason=`, ADR-0033 2026-11-24 update), never
   on the message (per-server text). Options come from the rows (`reasonOptions`), **most servers first** (the count shown,
   under the other filters; 2026-11-26), ties worst severity then name; a ticked reason
-  follows `matchesHealth`'s in-service rule like a severity. Its panel opens right-aligned (`MultiSelect alignRight`).
-- **The Warranty dropdown (ADR-0070) is the row's last field** (right-aligned too; measured at 1440 with no page overflow,
-  2026-11-26). Its status is derived in the browser from `warranty_expires_on`, the viewer's local date (`useLocalToday`,
+  follows `matchesHealth`'s in-service rule like a severity. `MultiSelect` opens its list leftwards near the window's right edge.
+- **The Warranty dropdown (ADR-0070) is the last of the dropdowns.** Its status is derived in the browser from `warranty_expires_on`, the viewer's local date (`useLocalToday`,
   re-read every minute, a dependency of the derived rows so a tab open past midnight moves on) and the response's
   `warranty_expiring_days`; it is never sent and never touches health or State. Options sorted by count; a VM or a
   server never looked up has no status and matches no option. The detail page's Warranty line reads the window from
   `ServerDetail.warranty_expiring_days`, never the fleet query.
-- **The inventory's filter block is one unit in the table's column**
-  (2026-09-21): Search and the eleven dropdowns in a grid of two rows of six (three columns below `lg`, 2026-12-08), the toggles
-  beneath, then the "Filtered by" chips — left and right edges equal to
-  the table's (measured 240/1408 px at 1440), with the sidebar beside it.
-  It is not above the sidebar; do not move Search back into a separate
-  toolbar.
+- **The inventory's filter block** (2026-12-09, ADR-0033 update; supersedes the labelled grid and the layout words in the
+  bullets above and below): Search (`/` focuses it) with the count and Export beside it; a line of `aria-pressed` pills
+  (the five severities, Maintenance, Donor in `--text-on-donor`, then Installed / In inventory / Available, which wrap as
+  one group); a line of `MultiSelect` buttons (Vendor ... Warranty), then Stale, Duplicate Name, Duplicate Server and Name
+  mismatch as buttons (each an invisible checkbox, so they stay `role=checkbox`). A picked filter reads `Vendor: hp` with
+  a `Clear Vendor filter` ×. Only sidebar MCE/cluster picks still get chips. The group dividers show from 1700 px, so none
+  starts a wrapped line. Keep the count and Export out of the filter line: there they wrapped onto an empty line once
+  filters grew. In Playwright a pill is `getByRole("group", { name: "Health" })` + a button; a dropdown is `#filter-<name>`.
+- **A server installed in a UPI cluster with `-seed-` in its name shows that name as its MCE, with no Cluster**
+  (`rows.ts` `withSeedMce`, 2026-12-09), so the table, sidebar, filters and export agree. By the cluster name, never the
+  server's. Inventory page only: the API still returns it as `cluster_name`.
 - **`HealthSeverity` has five values** — `INFO` was retired 2026-09-13;
   `SEVERITY_GLYPH`, `SEVERITY_ORDER`, `StateBadge`, `HealthBadge` and the
   inventory's Health filter list must stay in step with the enum.
@@ -203,8 +206,7 @@ Loaded only when a `frontend/` file is open.
   inventory row's `aria-label="Put X into maintenance"` buttons made a
   bare `getByLabel("Maintenance")` a 51-element strict-mode violation.
   Scope with `getByRole("checkbox", { name: ... })` for a toggle, or
-  the Maintenance entry in `#filter-health`'s "Health options" group (a Health option again since
-  2026-11-05, ADR-0046; it was an Include/Hide/Only control 2026-10-25 to 2026-11-05) — `role: "checkbox"` excludes every button. **A third one, same day
+  the Maintenance pill in the "Health" group. `role: "checkbox"` excludes every button. **A third one, same day
   the BMC column shipped (also broke CI, also missed locally because
   `npm run test/lint/typecheck/build` never runs Playwright — only
   `npx playwright test` does):** an inventory row now carries two

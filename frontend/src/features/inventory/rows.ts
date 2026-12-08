@@ -134,6 +134,18 @@ function matchesHealth(row: ServerRow, filters: RowFilters): boolean {
   return !row.maintenance.enabled || filters.maintenance === "only";
 }
 
+const isSeed = (name: string | null) =>
+  name?.toLowerCase().includes("-seed-") ?? false;
+
+/** A server installed in a `-seed-` UPI cluster shows that name as its MCE, with no cluster. */
+export function withSeedMce(rows: ServerRow[]): ServerRow[] {
+  return rows.map((row) =>
+    !row.mce_name && isSeed(row.cluster_name)
+      ? { ...row, mce_name: row.cluster_name, cluster_name: null }
+      : row,
+  );
+}
+
 /**
  * Keep the rows every set filter matches; `search` is applied last.
  *

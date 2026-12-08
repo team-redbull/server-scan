@@ -50,6 +50,8 @@ def _mce_for(site_id: str | None) -> str:
     Returns:
         str: The MCE's name.
     """
+    if site_id == "bat-yam":  # named like its hub cluster, so one MCE is a `-seed-` one
+        return "ocp-seed-bat-yam"
     return f"mce-{site_id or 'unassigned'}"
 
 
@@ -117,7 +119,8 @@ def _membership_for(server: Server, rng: random.Random) -> OpenShiftLifecycle:
     # simply INSTALLED; `InstallationType` answers which kind. They get
     # distinct cluster names so `?cluster_name=` can isolate a hub.
     if server.classification.installation_type in (InstallationType.UPI, InstallationType.MCE):
-        prefix = "mce" if server.classification.installation_type is InstallationType.MCE else "upi"
+        is_hub = server.classification.installation_type is InstallationType.MCE
+        prefix = "ocp-seed" if is_hub else "upi"
         cluster = f"{prefix}-{server.site_id or 'unassigned'}"
         return OpenShiftLifecycle(
             lifecycle_state=OpenShiftState.INSTALLED,

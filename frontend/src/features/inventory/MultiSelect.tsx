@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 /**
  * A filter dropdown that takes one value, several, or none (= all): a button
- * showing the choice and a checklist under it. Replaces the single-value
+ * naming the filter and its choice, and a checklist under it. Replaces the single-value
  * `<select>`s so "Dell and HP, available" is one filter, not two views.
  */
 
@@ -14,7 +14,7 @@ export interface MultiSelectOption {
 }
 
 interface MultiSelectProps {
-  /** Ties the visible `<label htmlFor>` to the button. */
+  /** The button's DOM id, which the E2E specs open it by. */
   id: string;
   label: string;
   options: MultiSelectOption[];
@@ -24,20 +24,10 @@ interface MultiSelectProps {
   onToggle: (value: string) => void;
   /** Back to "all". */
   onClear: () => void;
-  /** Button text while nothing is ticked, e.g. `All (2,504)`. */
-  allLabel: string;
-  className: string;
-  /** Open the checklist leftwards from the button's right edge (the row's last dropdown). */
-  alignRight?: boolean;
 }
 
 /** The button's text for the current choice. */
-function summary(
-  options: MultiSelectOption[],
-  selected: string[],
-  allLabel: string,
-): string {
-  if (selected.length === 0) return allLabel;
+function summary(options: MultiSelectOption[], selected: string[]): string {
   const labels = selected.map(
     (value) => options.find((o) => o.value === value)?.label ?? value,
   );
@@ -51,11 +41,10 @@ export function MultiSelect({
   selected,
   onToggle,
   onClear,
-  allLabel,
-  className,
-  alignRight = false,
 }: MultiSelectProps) {
   const [open, setOpen] = useState(false);
+  const [alignRight, setAlignRight] = useState(false);
+  const active = selected.length > 0;
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
 
@@ -81,24 +70,46 @@ export function MultiSelect({
         }
       }}
     >
-      <button
-        ref={button}
-        id={id}
-        type="button"
-        aria-haspopup="true"
-        aria-expanded={open}
-        onClick={() => {
-          setOpen((o) => !o);
-        }}
-        className={`${className} flex items-center justify-between gap-2 text-left`}
+      <div
+        className={`flex items-center rounded-md border text-xs font-medium text-[var(--text-primary)] ${active ? "border-[var(--color-status-info)] bg-[var(--surface-hover)]" : "border-[var(--border-subtle)] bg-[var(--surface-raised)] hover:border-[var(--border-strong)]"}`}
       >
-        <span className="min-w-0 truncate">
-          {summary(options, selected, allLabel)}
-        </span>
-        <span aria-hidden="true" className="shrink-0 text-[var(--text-muted)]">
-          ▾
-        </span>
-      </button>
+        <button
+          ref={button}
+          id={id}
+          type="button"
+          aria-label={label}
+          aria-haspopup="true"
+          aria-expanded={open}
+          onClick={(event) => {
+            // The checklist is up to 22rem wide: open it leftwards near the window's right edge.
+            setAlignRight(
+              event.currentTarget.getBoundingClientRect().left >
+                window.innerWidth - 360,
+            );
+            setOpen((o) => !o);
+          }}
+          className="flex items-center gap-1.5 px-2.5 py-1.5"
+        >
+          <span className="max-w-64 truncate">
+            {active ? `${label}: ${summary(options, selected)}` : label}
+          </span>
+          {!active && (
+            <span aria-hidden="true" className="text-[var(--text-muted)]">
+              ▾
+            </span>
+          )}
+        </button>
+        {active && (
+          <button
+            type="button"
+            aria-label={`Clear ${label} filter`}
+            onClick={onClear}
+            className="py-1.5 pr-2 pl-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
+            ×
+          </button>
+        )}
+      </div>
       {open && (
         <div
           role="group"

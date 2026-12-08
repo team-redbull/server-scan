@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   clusterFacets,
+  withSeedMce,
   dropdownFacetCounts,
   facetCounts,
   filterRows,
@@ -756,6 +757,33 @@ describe("filterRows by mce and cluster", () => {
 });
 
 describe("clusterFacets", () => {
+  it("lists every server of a -seed- MCE under it, its own nodes and its hosted clusters", () => {
+    const rows = withSeedMce([
+      row({ id: "node", cluster_name: "ocp-seed-tlv" }),
+      row({ id: "agent", mce_name: "ocp-seed-tlv", cluster_name: "hc-1" }),
+    ]);
+    const f = clusterFacets(rows, {});
+    expect(f.mces.map((o) => [o.name, o.count])).toEqual([["ocp-seed-tlv", 2]]);
+    expect(f.hosted.map((o) => o.name)).toEqual(["hc-1"]);
+    expect(
+      filterRows(rows, { mce: ["ocp-seed-tlv"] }).map((r) => r.id),
+    ).toEqual(["node", "agent"]);
+  });
+
+  it("shows a -seed- cluster's servers under that MCE with no cluster, whatever their own names", () => {
+    const rows = withSeedMce([
+      row({ id: "s", cluster_name: "ocp-seed-tlv" }),
+      row({ id: "u", name: "ocp-seed-worker-01", cluster_name: "upi-tlv" }),
+    ]);
+    expect(rows.map((r) => [r.mce_name, r.cluster_name])).toEqual([
+      ["ocp-seed-tlv", null],
+      [null, "upi-tlv"],
+    ]);
+    const f = clusterFacets(rows, {});
+    expect(f.mces.map((o) => [o.name, o.count])).toEqual([["ocp-seed-tlv", 1]]);
+    expect(f.upi.map((o) => o.name)).toEqual(["upi-tlv"]);
+  });
+
   it("reads MCEs, hosted and UPI clusters off the rows, largest first", () => {
     const f = clusterFacets(CLUSTERS, {});
     expect(f.mces.map((o) => [o.name, o.count])).toEqual([

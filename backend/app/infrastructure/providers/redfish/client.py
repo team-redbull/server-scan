@@ -161,6 +161,7 @@ class RedfishClient:
         read_timeout: float,
         tls_min_version: str = "TLSv1_2",
         debug_http: bool = False,
+        max_connections: int = 1,
     ) -> None:
         """
         Build a client for one BMC. No I/O happens here.
@@ -171,12 +172,14 @@ class RedfishClient:
             read_timeout (float): Seconds to wait for a response body.
             tls_min_version (str): Minimum TLS version name.
             debug_http (bool): Emit one redacted line per request.
+            max_connections (int): Requests allowed in flight at once on this BMC.
         """
         self._target = target
         self._debug_http = debug_http
         self._token: str | None = None
         self._session_uri: str | None = None
         self._reauth_count = 0
+        self._reauth_lock = asyncio.Lock()
         self._requests = 0
         self._request_seconds = 0.0
         self._opened = time.monotonic()
@@ -192,7 +195,7 @@ class RedfishClient:
                     pool=connect_timeout,
                 ),
                 # The zero-keepalive pool is what makes `Connection: close` real.
-                limits=httpx.Limits(max_connections=1, max_keepalive_connections=0),
+                limits=httpx.Limits(max_connections=max_connections, max_keepalive_connections=0),
                 headers={
                     "OData-Version": "4.0",
                     "Accept": "application/json",
@@ -416,6 +419,35 @@ class RedfishClient:
             next_path = validate_odata_id(raw_next) if raw_next else None
         return members
 
+    async def _reauthenticate(self, expired: str | None, path: str) -> None:
+        """
+        Replace a session that died mid-run, once however many requests saw it die.
+
+        Args:
+            expired (str | None): The token the failed request was sent with.
+            path (str): The request that got the 401.
+
+        Raises:
+            RedfishAuthError: If the new login is rejected.
+            RedfishProtocolError: If the re-auth budget is spent.
+        """
+        async with self._reauth_lock:
+            if self._token != expired:
+                return
+            if self._reauth_count >= _MAX_REAUTHS:
+                raise RedfishProtocolError(
+                    f"{self._target.host}: {path} returned 401 and the re-auth budget "
+                    f"({_MAX_REAUTHS}) is exhausted for this run"
+                )
+            self._reauth_count += 1
+            await self._login()
+            logger.info(
+                "redfish.session_reestablished",
+                host=self._target.host,
+                path=path,
+                reauth_count=self._reauth_count,
+            )
+
     async def _request(
         self,
         method: str,
@@ -451,23 +483,12 @@ class RedfishClient:
                 could not be re-established (budget exhausted, or the
                 retried request still 401s after a successful re-login).
         """
+        token = self._token
         response = await self._send(
             method, path, authenticated=authenticated, json=json, retry=retry
         )
         if response.status_code == 401 and authenticated:
-            if self._reauth_count >= _MAX_REAUTHS:
-                raise RedfishProtocolError(
-                    f"{self._target.host}: {path} returned 401 and the re-auth budget "
-                    f"({_MAX_REAUTHS}) is exhausted for this run"
-                )
-            self._reauth_count += 1
-            await self._login()
-            logger.info(
-                "redfish.session_reestablished",
-                host=self._target.host,
-                path=path,
-                reauth_count=self._reauth_count,
-            )
+            await self._reauthenticate(token, path)
             response = await self._send(
                 method, path, authenticated=authenticated, json=json, retry=retry
             )

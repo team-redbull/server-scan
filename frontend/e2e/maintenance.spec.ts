@@ -54,13 +54,9 @@ test.describe("Maintenance", () => {
     // Under the Maintenance filter the row must LEAVE the list the moment
     // it leaves maintenance: the mutation patches the cached fleet, and the
     // server clears its rows/list cache so the next poll agrees (ADR-0028).
-    await page.locator("#filter-health").click();
-    await page
-      .getByRole("group", { name: "Health options" })
-      .getByRole("checkbox", { name: /^Maintenance/ })
-      .click();
-    await page.keyboard.press("Escape"); // the open checklist would cover the row's buttons
-    await expect(page.getByRole("button", { name: /Maintenance only/ })).toBeVisible();
+    const pill = page.getByRole("group", { name: "Health" }).getByRole("button", { name: /^Maintenance/ });
+    await pill.click();
+    await expect(pill).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("link", { name: server.name, exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: `End maintenance on ${server.name}` }).click();

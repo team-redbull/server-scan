@@ -505,10 +505,7 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-12-08 — fix: `nodes-status` truncated `ocp-c2.1-...` hostnames to `ocp-c2` (ADR-0024 update).**
-Branch `fix/dotted-conf-hostname`. Needs each `nodes-status` release (and KubeVirt collectors, which share `clean_hostname`) on the new image.
-Same branch: `parse_conf_type` now reads a single letter suffix as part of the conf type (`c2.2d`, `c206d`; ADR-0074).
-Also on it: the inventory filters are two rows of six (they were cut at 1440), and search finds a fabric interconnect's servers
-(`ServerRow.fabrics`; UCS domain name only, Intersight has none). Also: full-width inventory with a sortable Zone column,
-`?pattern=` ignores case, and Helm `recheck.redfishStandalone.enabled` (off by default, ADR-0064) lets "Fetch now" read standalone
-servers; never tried against a real BMC. Moved to `docs/notes/session-log.md`: the 2026-12-06 entry (PR #57).
+**2026-12-09 — new inventory filter bar and a scrolling Confs list, added to PR #59** (ADR-0033 update).
+Branch `feat/inventory-spacing`, which also carries the Redfish refresh speed-up and the "Fetch now" 504 fix (ADR-0016):
+still not tried on the slow hardware, and collectors need the new image too. Frontend traps: `.claude/rules/frontend.md`.
+Moved to `docs/notes/session-log.md`: the 2026-12-08 PR #59 entry.

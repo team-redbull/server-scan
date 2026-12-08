@@ -1367,3 +1367,29 @@ distinct `Version` string (none shared, none of the new serials exists anywhere 
 are serial-less unreachable stubs matched by BMC host, which stay too: **27 old documents to delete by id after
 the first flagged run**, once each new document is checked. No migration is written into the collector.
 Enable it for one host first. **The new document has no admin-set zone, conf type override, maintenance or reservation (ADR-0074): re-apply them before deleting the old one.**
+
+## Update (2026-12-08): the PCIe scan reads each device once, a few at a time
+
+Field report: on a DGX H100 (~0.6 s a request) one refresh made 371 calls for ~185 devices, 224 s, and a slower BMC
+(~1.7 s) ran past a 400 s proxy timeout. `ComputerSystem.PCIeDevices` and the chassis collection listed the same
+devices, deduplicated only after both reads.
+
+- A device already read is skipped before it is requested. The chassis pass still runs, so a device only it lists is found.
+- Per-device reads run `INVENTORY_REDFISH_PCIE_GPU_CONCURRENCY` at a time (default 3, 1 = one by one). The client's
+  connection limit follows it; each connection still closes after one request.
+- A read that failed in parallel (transport error or non-404 status) is retried once alone, so load cannot drop a GPU.
+- One re-login per dead session, behind a lock, or parallel 401s would spend the three-re-auth budget at once.
+
+Three is a judgment, not a vendor figure, and none of this has run against the reporting hardware yet.
+
+## Update (2026-12-08, continued): one `$expand` where it returns whole resources
+
+Operator's probes: Dell iDRAC (R660, XE9780) `$expand` PCIe and Memory completely; a DGX H100 (AMI) `$expand`es 133
+PCIe members in 25 s with `Description` on none and `Manufacturer` on 18. Memory `$expand` was complete on all.
+
+- Where `ExpandQuery.NoLinks` is advertised, the chassis collection is read first, so a whole answer saves every
+  per-device read. An expanded member lacking `Manufacturer` or `Description` is re-read alone: both are needed to
+  recognise a GPU, and accepting such a body missed one silently.
+- `Memory` is read `$expand`ed; unless every member is an empty slot or has capacity, serial and status, the old
+  member-by-member read runs instead.
+

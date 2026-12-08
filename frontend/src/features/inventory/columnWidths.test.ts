@@ -6,7 +6,9 @@ import {
   NAME_MIN,
   NAME_MIN_WIDE,
   fitColumnWidths,
+  fitNameWidth,
   shrinkToFit,
+  slackPerColumn,
   tableMinWidth,
 } from "@/features/inventory/columnWidths";
 import type { ServerRow } from "@/types/server";
@@ -90,3 +92,18 @@ describe("shrinkToFit", () => {
     expect(widths.model).toBe(140);
   });
 });
+
+describe("spare width", () => {
+  it("sizes Name past a lone outlier and shares the rest equally", () => {
+    const names = [...Array.from({ length: 19 }, () => "x".repeat(40)), "x".repeat(90)];
+    const name = fitNameWidth(names.map((value) => row({ name: value })), perChar);
+    expect(name).toBe(40 * 8 + 20 + 32);
+    expect(slackPerColumn(1000, 8, name, 1600)).toBe(Math.floor((1600 - 1000 - name) / 8));
+  });
+
+  it("shares nothing when Name needs the room or the box is unmeasured", () => {
+    expect(slackPerColumn(868, 8, 600, 1122)).toBe(0);
+    expect(slackPerColumn(868, 8, 372, 0)).toBe(0);
+  });
+});
+

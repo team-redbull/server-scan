@@ -234,6 +234,7 @@ class Settings(BaseSettings):
     redfish_pcie_gpu_max_devices: int = 50
     redfish_pcie_gpu_max_gpus: int = 16
     redfish_pcie_gpu_models: str = ""
+    redfish_pcie_gpu_concurrency: int = 3
 
     ucs_central_domain_concurrency: int = 4
 

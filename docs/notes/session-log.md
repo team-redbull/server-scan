@@ -8,6 +8,20 @@ is the narrative a session reads to pick up where the last one stopped.
 
 ---
 
+**2026-12-08 — fix: slow PCIe GPU scan and the 60 s proxy 504 on "Fetch now"; inventory spacing and logo.**
+Branch `feat/inventory-spacing`. Each PCIe device is read once, 3 at a time (`pcieGpuConcurrency`, ADR-0016); `$expand` is used for PCIe and memory
+where it returns whole bodies. Not yet
+tried on the slow hardware; `/api/` in the frontend nginx waits `route.timeoutSeconds`. Collectors need the new image too.
+Moved to `docs/notes/session-log.md`: the PR #58 entry.
+
+**2026-12-08 — fix: `nodes-status` truncated `ocp-c2.1-...` hostnames to `ocp-c2` (ADR-0024 update).**
+Branch `fix/dotted-conf-hostname`. Needs each `nodes-status` release (and KubeVirt collectors, which share `clean_hostname`) on the new image.
+Same branch: `parse_conf_type` now reads a single letter suffix as part of the conf type (`c2.2d`, `c206d`; ADR-0074).
+Also on it: the inventory filters are two rows of six (they were cut at 1440), and search finds a fabric interconnect's servers
+(`ServerRow.fabrics`; UCS domain name only, Intersight has none). Also: full-width inventory with a sortable Zone column,
+`?pattern=` ignores case, and Helm `recheck.redfishStandalone.enabled` (off by default, ADR-0064) lets "Fetch now" read standalone
+servers; never tried against a real BMC. Moved to `docs/notes/session-log.md`: the 2026-12-06 entry (PR #57).
+
 **2026-12-06 — three features in one PR: `smbios_serial` (ADR-0016 update), a server's zone and conf type (ADR-0074) and a switch pair's zone (ADR-0075).**
 Moved to `docs/notes/session-log.md`: `Conf.rack_units` (PR #54).
 

@@ -78,6 +78,8 @@ spec:
                   value: {{ $rfs.pcieGpuMaxDevices | quote }}
                 - name: INVENTORY_REDFISH_PCIE_GPU_MAX_GPUS
                   value: {{ $rfs.pcieGpuMaxGpus | quote }}
+                - name: INVENTORY_REDFISH_PCIE_GPU_CONCURRENCY
+                  value: {{ $rfs.pcieGpuConcurrency | default 3 | quote }}
                 - name: INVENTORY_REDFISH_PCIE_GPU_MODELS
                   value: {{ $rfs.pcieGpuModels | quote }}
                 {{- include "collectors.dbEnv" . | nindent 16 }}

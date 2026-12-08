@@ -11,6 +11,7 @@ import { ClusterSidebar } from "@/features/inventory/ClusterSidebar";
 import { downloadXlsx, rowsToXlsx } from "@/features/inventory/xlsxExport";
 import { InventoryTable } from "@/features/inventory/InventoryTable";
 import { MultiSelect } from "@/features/inventory/MultiSelect";
+import type { MultiSelectOption } from "@/features/inventory/MultiSelect";
 import {
   SERVER_TYPES,
   siteOptions,
@@ -28,6 +29,7 @@ import {
   parseSearch,
   reasonOptions,
   WARRANTY_LABELS,
+  withSeedMce,
   withWarrantyStatus,
   sortRows,
 } from "@/features/inventory/rows";
@@ -44,24 +46,36 @@ const INSTALLATION_TYPES = [
   "UNCLASSIFIED",
 ] as const;
 const OPENSHIFT_STATES = [
-  { value: "INSTALLED", label: "Installed" },
-  { value: "INSTALLED_TO_INVENTORY", label: "In inventory" },
-  { value: "AVAILABLE", label: "Available" },
-] as const;
-const HEALTH_SEVERITIES = [
-  "UNKNOWN",
-  "HEALTHY",
-  "WARNING",
-  "MAJOR",
-  "CRITICAL",
+  {
+    value: "INSTALLED",
+    label: "Installed",
+    color: "var(--color-status-critical)",
+  },
+  {
+    value: "INSTALLED_TO_INVENTORY",
+    label: "In inventory",
+    color: "var(--color-status-info)",
+  },
+  {
+    value: "AVAILABLE",
+    label: "Available",
+    color: "var(--color-status-healthy)",
+  },
 ] as const;
 /** `maintenance=true` keeps only servers in maintenance (the Sites cards and older links use it);
  * `maintenance=exclude` in a URL still hides them, though no control sets it. */
 type MaintenanceMode = "include" | "exclude" | "only";
-/** The Health dropdown's last entry: a flag ANDed with the severities ticked above it. */
-const MAINTENANCE_OPTION = "MAINTENANCE";
-const FIELD_CLASS =
-  "mt-1 w-full min-w-0 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-raised)] px-2.5 py-1.5 text-sm text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-status-info)]";
+const BUTTON_CLASS =
+  "rounded-md border border-[var(--border-subtle)] bg-[var(--surface-raised)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:cursor-not-allowed disabled:opacity-50";
+
+/** The one-click health pills, worst first, with their dot colour. */
+const HEALTH_PILLS = [
+  ["CRITICAL", "Critical", "var(--color-status-critical)"],
+  ["MAJOR", "Major", "oklch(0.64 0.19 45)"],
+  ["WARNING", "Warning", "var(--color-status-warning)"],
+  ["UNKNOWN", "Unknown", "var(--color-status-unknown)"],
+  ["HEALTHY", "Healthy", "var(--color-status-healthy)"],
+] as const;
 
 const PAGE_SIZE = 50;
 
@@ -69,21 +83,34 @@ function isSortableField(value: string): value is SortableField {
   return (SORTABLE_FIELDS as readonly string[]).includes(value);
 }
 
-/** One labelled filter in the field row; shrinks to fit so a wide count never wraps. */
-function FilterField({
-  id,
+/** A one-click filter with its count; pressed while it is applied. */
+function Pill({
   label,
-  children,
+  color,
+  count,
+  pressed,
+  onClick,
 }: {
-  id: string;
   label: string;
-  children: React.ReactNode;
+  color: string;
+  count: number | undefined;
+  pressed: boolean;
+  onClick: () => void;
 }) {
   return (
-    <div className="flex min-w-0 flex-col text-xs font-medium text-[var(--text-secondary)]">
-      <label htmlFor={id}>{label}</label>
-      {children}
-    </div>
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs text-[var(--text-primary)] ${pressed ? "border-[var(--color-status-info)] bg-[var(--surface-hover)]" : "border-[var(--border-subtle)] bg-[var(--surface-raised)] hover:border-[var(--border-strong)]"}`}
+    >
+      <span
+        aria-hidden="true"
+        className="size-2 rounded-full"
+        style={{ background: color }}
+      />
+      {label} <span className="tabular text-[var(--text-muted)]">{count}</span>
+    </button>
   );
 }
 
@@ -151,6 +178,21 @@ export function InventoryPage() {
     updateFilters({ search: debouncedSearch });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fire only when the debounced text changes
   }, [debouncedSearch]);
+
+  const searchBox = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const slash = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      if (event.key !== "/" || target.closest("input, textarea, select"))
+        return;
+      event.preventDefault();
+      searchBox.current?.focus();
+    };
+    document.addEventListener("keydown", slash);
+    return () => {
+      document.removeEventListener("keydown", slash);
+    };
+  }, []);
 
   // Repeated params (`?vendor=dell&vendor=hp`); a single `?vendor=dell` link is one value.
   const vendors = useMemo(() => searchParams.getAll("vendor"), [searchParams]);
@@ -273,7 +315,7 @@ export function InventoryPage() {
       response && {
         ...response,
         items: withWarrantyStatus(
-          response.items,
+          withSeedMce(response.items),
           response.warranty_expiring_days ?? 90,
           today,
         ),
@@ -334,8 +376,6 @@ export function InventoryPage() {
         })),
     );
   const reasonCatalog = useMemo(() => reasonOptions(data?.items ?? []), [data]);
-  const reasonName = (key: string) =>
-    reasonCatalog.find((r) => r.key === key)?.name ?? key;
   /* Only reasons the other filters leave a row for, plus any ticked one, so it can be unticked.
      Most servers first; a tie keeps the catalog's worst-severity-then-name order (a stable sort). */
   const reasonChoices = [
@@ -360,6 +400,11 @@ export function InventoryPage() {
         count: facets ? 0 : undefined,
       })),
   ];
+  /* Like the other pills: what pressing Donor would show under the other filters. */
+  const donorCount = useMemo(
+    () => data && filterRows(data.items, { ...filters, donor: true }).length,
+    [data, filters],
+  );
   const clusterOptions = useMemo(
     () => (data ? clusterFacets(data.items, filters) : undefined),
     [data, filters],
@@ -369,11 +414,6 @@ export function InventoryPage() {
     page,
     pageCount,
   } = paginate(matched, pageParam, PAGE_SIZE);
-
-  /** The dropdowns' text while nothing is ticked: "All (2,504)" once the fleet has loaded. */
-  function allLabel(word = "All"): string {
-    return facets ? `${word} (${facets.total})` : word;
-  }
 
   /** Apply a filter patch to the URL and go back to page 1. Built from the
    * live location, not the hook's `prev`: that is the last *render's* URL,
@@ -407,7 +447,7 @@ export function InventoryPage() {
     updateFilters({ [key]: next });
   }
 
-  /** Tick or untick Maintenance in the Health dropdown, from the live URL like `toggleMulti`. */
+  /** Tick or untick the Maintenance pill, from the live URL like `toggleMulti`. */
   function toggleMaintenance() {
     const current = new URLSearchParams(window.location.search).get(
       "maintenance",
@@ -444,94 +484,147 @@ export function InventoryPage() {
     );
   }
 
-  // Named for the empty state: "no servers match" rather than "no servers".
-  const activeFilters: { key: string; label: string; value?: string }[] = [];
-  if (debouncedSearch)
-    activeFilters.push({ key: "search", label: `Search "${debouncedSearch}"` });
-  for (const v of vendors)
-    activeFilters.push({ key: "vendor", label: `Vendor ${v}`, value: v });
-  for (const t of serverTypes)
-    activeFilters.push({
-      key: "server_type",
-      label: `Type ${SERVER_TYPES.find((s) => s.value === t)?.label ?? t}`,
-      value: t,
-    });
-  for (const id of siteIds)
-    activeFilters.push({
-      key: "site_id",
-      label: `Site ${sites.find((s) => s.value === id)?.label ?? id}`,
-      value: id,
-    });
-  for (const z of zoneSel)
-    activeFilters.push({
-      key: "zone",
-      label: `Zone ${optionLabel(z)}`,
-      value: z,
-    });
-  for (const c of confTypeSel)
-    activeFilters.push({
-      key: "conf_type",
-      label: `Conf type ${optionLabel(c)}`,
-      value: c,
-    });
-  for (const p of sourceProviders)
-    activeFilters.push({
-      key: "source_provider",
-      label: `Source ${SOURCE_PROVIDERS.find((s) => s.value === p)?.label ?? p}`,
-      value: p,
-    });
-  for (const t of installationTypes)
-    activeFilters.push({
-      key: "installation_type",
-      label: `Classification ${t}`,
-      value: t,
-    });
-  for (const st of openshiftStates)
-    activeFilters.push({
-      key: "openshift_state",
-      label: `Installation ${OPENSHIFT_STATES.find((s) => s.value === st)?.label ?? st}`,
-      value: st,
-    });
-  for (const h of healthSeverities)
-    activeFilters.push({
-      key: "health_overall",
-      label: `Health ${h}`,
-      value: h,
-    });
-  for (const key of reasonKeys)
-    activeFilters.push({
-      key: "reason",
-      label: `Reason ${reasonName(key)}`,
-      value: key,
-    });
-  for (const status of warrantySel)
-    activeFilters.push({
-      key: "warranty",
-      label: `Warranty ${WARRANTY_LABELS[status as WarrantyStatus] ?? status}`,
-      value: status,
-    });
-  if (maintenanceMode !== "include")
-    activeFilters.push({
-      key: "maintenance",
-      label:
-        maintenanceMode === "only" ? "Maintenance only" : "Maintenance hidden",
-    });
-  for (const name of mceSel)
-    activeFilters.push({ key: "mce", label: `MCE ${name}`, value: name });
-  for (const name of clusterSel)
-    activeFilters.push({
+  const sidebarPicks = [
+    ...mceSel.map((value) => ({ key: "mce", label: `MCE ${value}`, value })),
+    ...clusterSel.map((value) => ({
       key: "cluster",
-      label: `Cluster ${name}`,
-      value: name,
-    });
-  if (staleOnly) activeFilters.push({ key: "stale", label: "Stale" });
-  if (duplicateOnly)
-    activeFilters.push({ key: "duplicate", label: "Duplicate Name" });
-  if (contestedOnly)
-    activeFilters.push({ key: "contested", label: "Duplicate Server" });
-  if (nameMismatchOnly)
-    activeFilters.push({ key: "name_mismatch", label: "Name mismatch" });
-  if (donorOnly) activeFilters.push({ key: "donor", label: "Donor" });
+      label: `Cluster ${value}`,
+      value,
+    })),
+  ];
+  const filtered = Object.keys(filters).length > 0;
+
+  /** A dropdown filter over one repeated URL param. */
+  const dropdown = (
+    param: string,
+    id: string,
+    label: string,
+    selected: string[],
+    options: MultiSelectOption[],
+  ) => ({ param, id: `filter-${id}`, label, selected, options });
+  const known = (counts: Record<string, number> | undefined, key: string) =>
+    counts ? (counts[key] ?? 0) : undefined;
+  const dropdowns = [
+    dropdown(
+      "vendor",
+      "vendor",
+      "Vendor",
+      vendors,
+      VENDORS.map((v) => ({
+        value: v,
+        label: v,
+        count: known(facets?.vendor, v),
+      })),
+    ),
+    dropdown(
+      "site_id",
+      "site",
+      "Site",
+      siteIds,
+      sites.map((site) => ({
+        ...site,
+        count: known(facets?.site_id, site.value),
+      })),
+    ),
+    dropdown("zone", "zone", "Zone", zoneSel, zoneChoices),
+    dropdown("reason", "reason", "Reason", reasonKeys, reasonChoices),
+    dropdown(
+      "server_type",
+      "type",
+      "Type",
+      serverTypes,
+      SERVER_TYPES.map((t) => ({
+        ...t,
+        count: known(facets?.server_type, t.value),
+      })),
+    ),
+    dropdown(
+      "source_provider",
+      "source",
+      "Source",
+      sourceProviders,
+      SOURCE_PROVIDERS.map((o) => ({
+        ...o,
+        count: known(facets?.source_provider, o.value),
+      })),
+    ),
+    dropdown(
+      "conf_type",
+      "conf-type",
+      "Conf",
+      confTypeSel,
+      confTypeChoices,
+    ),
+    dropdown(
+      "installation_type",
+      "classification",
+      "Classification",
+      installationTypes,
+      INSTALLATION_TYPES.map((t) => ({
+        value: t,
+        label: t,
+        count: known(facets?.installation_type, t),
+      })),
+    ),
+    dropdown("warranty", "warranty", "Warranty", warrantySel, warrantyChoices),
+  ];
+  const toggles = [
+    {
+      param: "stale",
+      label: "Stale",
+      on: staleOnly,
+      title:
+        "Not collected within the staleness window (INVENTORY_STALE_AFTER_SECONDS), or never",
+    },
+    {
+      param: "duplicate",
+      label: "Duplicate Name",
+      on: duplicateOnly,
+      title:
+        "Shares its name with another server — a real platform bug (one machine, two documents) or two different machines with the same profile name",
+    },
+    {
+      param: "contested",
+      label: "Duplicate Server",
+      on: contestedOnly,
+      title:
+        "Claimed by two OpenShift clusters at once — one physical server in two memberships",
+    },
+    {
+      param: "name_mismatch",
+      label: "Name mismatch",
+      on: nameMismatchOnly,
+      title:
+        "Installed in OpenShift under a hostname the vendor manager no longer reports — a rename after install",
+    },
+    {
+      param: "donor",
+      label: "Donor",
+      on: donorOnly,
+      title:
+        "In maintenance with “donor” in the reason — kept only for its parts",
+    },
+  ];
+
+  /* Named for the empty state: "no servers match X" rather than "no servers". */
+  const activeLabels = [
+    ...(debouncedSearch ? [`Search "${debouncedSearch}"`] : []),
+    ...dropdowns.flatMap((d) =>
+      d.selected.map(
+        (value) =>
+          `${d.label} ${d.options.find((o) => o.value === value)?.label ?? value}`,
+      ),
+    ),
+    ...openshiftStates.map(
+      (value) =>
+        `Installation ${OPENSHIFT_STATES.find((o) => o.value === value)?.label ?? value}`,
+    ),
+    ...healthSeverities.map((h) => `Health ${h}`),
+    ...(maintenanceMode === "only" ? ["Maintenance only"] : []),
+    ...(maintenanceMode === "exclude" ? ["Maintenance hidden"] : []),
+    ...toggles.filter((t) => t.on).map((t) => t.label),
+    ...sidebarPicks.map((f) => f.label),
+  ];
 
   function clearFilters() {
     lastWrittenSearch.current = "";
@@ -562,18 +655,13 @@ export function InventoryPage() {
 
   return (
     /* Full width: the title sits over the cluster sidebar so the filters start at the top. */
-    <main className="px-4 pt-4 pb-1">
+    <main className="px-4 pt-7 pb-1 2xl:px-10">
       <div className="flex items-start gap-4">
         <div className="flex shrink-0 flex-col gap-3 self-start">
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
               Servers
             </h1>
-            <p className="mt-1 text-sm text-[var(--text-secondary)]">
-              {facets
-                ? `${facets.total} server${facets.total === 1 ? "" : "s"}`
-                : "Browse and filter discovered servers."}
-            </p>
             {data && (
               <p className="text-xs text-[var(--text-muted)]">
                 Updated {formatTimestamp(data.generated_at)}
@@ -590,389 +678,177 @@ export function InventoryPage() {
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="mb-4 space-y-3">
+          <div className="mb-5 space-y-3">
             <form
-              className="space-y-3"
+              className="space-y-4"
               onSubmit={(e) => {
                 e.preventDefault();
               }}
             >
-              {/* Search and the selects share one row and shrink to fit, so a wide
-            count can never wrap one under another; the toggles own row two. */}
-              {/* Search and the eleven dropdowns: two rows of six, so no value is cut. */}
-              <div className="grid grid-cols-3 items-end gap-x-3 gap-y-2 lg:grid-cols-6">
-                <label className="flex min-w-0 flex-col text-xs font-medium text-[var(--text-secondary)]">
-                  Search
+              {/* The count and Export sit here: at the end of the filter row they wrapped onto an empty line of their own. */}
+              <div className="flex items-center gap-3">
+                <div className="relative flex-1">
                   <input
+                    ref={searchBox}
                     type="text"
+                    aria-label="Search"
+                    aria-keyshortcuts="/"
                     value={searchInput}
                     onChange={(e) => {
                       setSearchInput(e.target.value);
                     }}
-                    placeholder="Name, serial, leaf, FI…"
+                    placeholder="Search name, serial, MAC, BMC, leaf, FI…"
                     title={
                       'Plain text matches anywhere. "10.0.0.1" in quotes must equal the whole value. /10\\.0\\.0\\.(1|13)$/ between slashes is a regular expression.'
                     }
                     aria-invalid={searchError !== null}
-                    className={FIELD_CLASS}
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] py-2.5 pr-10 pl-3.5 text-sm text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-status-info)]"
                   />
-                  {searchError && (
-                    <span
-                      role="alert"
-                      className="mt-1 text-[var(--text-on-critical)]"
+                  <kbd
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 rounded border border-[var(--border-strong)] px-1.5 text-xs text-[var(--text-muted)]"
+                  >
+                    /
+                  </kbd>
+                </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    {facets && data && (
+                      <p
+                        role="status"
+                        className="text-xs text-[var(--text-secondary)]"
+                      >
+                        {filtered ? `${facets.total} of ` : ""}
+                        {data.items.length} server
+                        {data.items.length === 1 ? "" : "s"}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleExportXlsx}
+                      disabled={matched.length === 0}
+                      className={BUTTON_CLASS}
                     >
-                      {searchError}
-                    </span>
-                  )}
-                </label>
-                <FilterField id="filter-vendor" label="Vendor">
-                  <MultiSelect
-                    id="filter-vendor"
-                    label="Vendor"
-                    className={FIELD_CLASS}
-                    allLabel={allLabel()}
-                    selected={vendors}
-                    options={VENDORS.map((v) => ({
-                      value: v,
-                      label: v,
-                      count: facets?.vendor[v] ?? (facets ? 0 : undefined),
-                    }))}
-                    onToggle={(value) => {
-                      toggleMulti("vendor", value);
-                    }}
-                    onClear={() => {
-                      updateFilters({ vendor: null });
-                    }}
-                  />
-                </FilterField>
-
-                <FilterField id="filter-type" label="Type">
-                  <MultiSelect
-                    id="filter-type"
-                    label="Type"
-                    className={FIELD_CLASS}
-                    allLabel={allLabel()}
-                    selected={serverTypes}
-                    options={SERVER_TYPES.map((t) => ({
-                      value: t.value,
-                      label: t.label,
-                      count:
-                        facets?.server_type[t.value] ??
-                        (facets ? 0 : undefined),
-                    }))}
-                    onToggle={(value) => {
-                      toggleMulti("server_type", value);
-                    }}
-                    onClear={() => {
-                      updateFilters({ server_type: null });
-                    }}
-                  />
-                </FilterField>
-
-                <FilterField id="filter-source" label="Source">
-                  <MultiSelect
-                    id="filter-source"
-                    label="Source"
-                    className={FIELD_CLASS}
-                    allLabel={allLabel()}
-                    selected={sourceProviders}
-                    options={SOURCE_PROVIDERS.map((s) => ({
-                      value: s.value,
-                      label: s.label,
-                      count:
-                        facets?.source_provider[s.value] ??
-                        (facets ? 0 : undefined),
-                    }))}
-                    onToggle={(value) => {
-                      toggleMulti("source_provider", value);
-                    }}
-                    onClear={() => {
-                      updateFilters({ source_provider: null });
-                    }}
-                  />
-                </FilterField>
-
-                <FilterField id="filter-site" label="Site">
-                  <MultiSelect
-                    id="filter-site"
-                    label="Site"
-                    className={FIELD_CLASS}
-                    allLabel={allLabel("All sites")}
-                    selected={siteIds}
-                    options={sites.map((site) => ({
-                      value: site.value,
-                      label: site.label,
-                      count:
-                        facets?.site_id[site.value] ?? (facets ? 0 : undefined),
-                    }))}
-                    onToggle={(value) => {
-                      toggleMulti("site_id", value);
-                    }}
-                    onClear={() => {
-                      updateFilters({ site_id: null });
-                    }}
-                  />
-                </FilterField>
-
-                <FilterField id="filter-zone" label="Zone">
-                  <MultiSelect
-                    id="filter-zone"
-                    label="Zone"
-                    className={FIELD_CLASS}
-                    allLabel={allLabel()}
-                    selected={zoneSel}
-                    options={zoneChoices}
-                    onToggle={(value) => {
-                      toggleMulti("zone", value);
-                    }}
-                    onClear={() => {
-                      updateFilters({ zone: null });
-                    }}
-                  />
-                </FilterField>
-
-                <FilterField id="filter-conf-type" label="Conf type">
-                  <MultiSelect
-                    id="filter-conf-type"
-                    label="Conf type"
-                    className={FIELD_CLASS}
-                    allLabel={allLabel()}
-                    selected={confTypeSel}
-                    options={confTypeChoices}
-                    onToggle={(value) => {
-                      toggleMulti("conf_type", value);
-                    }}
-                    onClear={() => {
-                      updateFilters({ conf_type: null });
-                    }}
-                  />
-                </FilterField>
-
-                <FilterField id="filter-classification" label="Classification">
-                  <MultiSelect
-                    id="filter-classification"
-                    label="Classification"
-                    className={FIELD_CLASS}
-                    allLabel={allLabel()}
-                    selected={installationTypes}
-                    options={INSTALLATION_TYPES.map((t) => ({
-                      value: t,
-                      label: t,
-                      count:
-                        facets?.installation_type[t] ??
-                        (facets ? 0 : undefined),
-                    }))}
-                    onToggle={(value) => {
-                      toggleMulti("installation_type", value);
-                    }}
-                    onClear={() => {
-                      updateFilters({ installation_type: null });
-                    }}
-                  />
-                </FilterField>
-
-                <FilterField id="filter-installation" label="Installation">
-                  <MultiSelect
-                    id="filter-installation"
-                    label="Installation"
-                    className={FIELD_CLASS}
-                    allLabel={allLabel()}
-                    selected={openshiftStates}
-                    options={OPENSHIFT_STATES.map((s) => ({
-                      value: s.value,
-                      label: s.label,
-                      count:
-                        facets?.openshift_state[s.value] ??
-                        (facets ? 0 : undefined),
-                    }))}
-                    onToggle={(value) => {
-                      toggleMulti("openshift_state", value);
-                    }}
-                    onClear={() => {
-                      updateFilters({ openshift_state: null });
-                    }}
-                  />
-                </FilterField>
-
-                <FilterField id="filter-health" label="Health">
-                  <MultiSelect
-                    id="filter-health"
-                    label="Health"
-                    className={FIELD_CLASS}
-                    allLabel={allLabel()}
-                    selected={
-                      maintenanceMode === "only"
-                        ? [...healthSeverities, MAINTENANCE_OPTION]
-                        : healthSeverities
-                    }
-                    options={[
-                      ...HEALTH_SEVERITIES.map((h) => ({
-                        value: h,
-                        label: h,
-                        count: facets?.health[h] ?? (facets ? 0 : undefined),
-                      })),
-                      {
-                        value: MAINTENANCE_OPTION,
-                        label: "Maintenance",
-                        count: facets
-                          ? (facets.maintenance["true"] ?? 0)
-                          : undefined,
-                      },
-                    ]}
-                    onToggle={(value) => {
-                      if (value === MAINTENANCE_OPTION) toggleMaintenance();
-                      else toggleMulti("health_overall", value);
-                    }}
-                    onClear={() => {
-                      updateFilters({
-                        health_overall: null,
-                        maintenance: null,
-                      });
-                    }}
-                  />
-                </FilterField>
-
-                <FilterField id="filter-reason" label="Reason">
-                  <MultiSelect
-                    id="filter-reason"
-                    label="Reason"
-                    className={FIELD_CLASS}
-                    allLabel={allLabel("Any")}
-                    selected={reasonKeys}
-                    options={reasonChoices}
-                    alignRight
-                    onToggle={(value) => {
-                      toggleMulti("reason", value);
-                    }}
-                    onClear={() => {
-                      updateFilters({ reason: null });
-                    }}
-                  />
-                </FilterField>
-
-                <FilterField id="filter-warranty" label="Warranty">
-                  <MultiSelect
-                    id="filter-warranty"
-                    label="Warranty"
-                    className={FIELD_CLASS}
-                    allLabel={allLabel("Any")}
-                    selected={warrantySel}
-                    options={warrantyChoices}
-                    alignRight
-                    onToggle={(value) => {
-                      toggleMulti("warranty", value);
-                    }}
-                    onClear={() => {
-                      updateFilters({ warranty: null });
-                    }}
-                  />
-                </FilterField>
+                      Export Excel
+                    </button>
+                  </div>
               </div>
-              <div className="flex flex-wrap items-center gap-6">
-                <label
-                  className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]"
-                  title="Not collected within the staleness window (INVENTORY_STALE_AFTER_SECONDS), or never"
+              {searchError && (
+                <p
+                  role="alert"
+                  className="text-xs text-[var(--text-on-critical)]"
                 >
-                  <input
-                    type="checkbox"
-                    checked={staleOnly}
-                    onChange={(e) => {
-                      updateFilters({
-                        stale: e.target.checked ? "true" : null,
-                      });
+                  {searchError}
+                </p>
+              )}
+              <div
+                role="group"
+                aria-label="Health"
+                className="flex flex-wrap items-center gap-x-2 gap-y-3"
+              >
+                {HEALTH_PILLS.map(([value, label, color]) => (
+                  <Pill
+                    key={value}
+                    label={label}
+                    color={color}
+                    count={known(facets?.health, value)}
+                    pressed={healthSeverities.includes(value)}
+                    onClick={() => {
+                      toggleMulti("health_overall", value);
                     }}
                   />
-                  Stale{staleOnly && facets ? ` (${facets.total})` : ""}
-                </label>
-
-                <label
-                  className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]"
-                  title="Shares its name with another server — a real platform bug (one machine, two documents) or two different machines with the same profile name"
-                >
-                  <input
-                    type="checkbox"
-                    checked={duplicateOnly}
-                    onChange={(e) => {
-                      updateFilters({
-                        duplicate: e.target.checked ? "true" : null,
-                      });
-                    }}
-                  />
-                  Duplicate Name
-                  {duplicateOnly && facets ? ` (${facets.total})` : ""}
-                </label>
-
-                <label
-                  className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]"
-                  title="Claimed by two OpenShift clusters at once — one physical server in two memberships"
-                >
-                  <input
-                    type="checkbox"
-                    checked={contestedOnly}
-                    onChange={(e) => {
-                      updateFilters({
-                        contested: e.target.checked ? "true" : null,
-                      });
-                    }}
-                  />
-                  Duplicate Server
-                  {contestedOnly && facets ? ` (${facets.total})` : ""}
-                </label>
-
-                <label
-                  className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]"
-                  title="Installed in OpenShift under a hostname the vendor manager no longer reports — a rename after install"
-                >
-                  <input
-                    type="checkbox"
-                    checked={nameMismatchOnly}
-                    onChange={(e) => {
-                      updateFilters({
-                        name_mismatch: e.target.checked ? "true" : null,
-                      });
-                    }}
-                  />
-                  Name mismatch
-                  {nameMismatchOnly && facets ? ` (${facets.total})` : ""}
-                </label>
-
-                <label
-                  className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]"
-                  title="In maintenance with “donor” in the reason — kept only for its parts"
-                >
-                  <input
-                    type="checkbox"
-                    checked={donorOnly}
-                    onChange={(e) => {
-                      updateFilters({
-                        donor: e.target.checked ? "true" : null,
-                      });
-                    }}
-                  />
-                  Donor{donorOnly && facets ? ` (${facets.total})` : ""}
-                </label>
-
-                <button
-                  type="button"
-                  onClick={handleExportXlsx}
-                  disabled={matched.length === 0}
-                  className="ml-auto rounded-md border border-[var(--border-subtle)] bg-[var(--surface-raised)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Export Excel
-                </button>
+                ))}
+                <Pill
+                  label="Maintenance"
+                  color="var(--color-status-maintenance)"
+                  count={known(facets?.maintenance, "true")}
+                  pressed={maintenanceMode === "only"}
+                  onClick={toggleMaintenance}
+                />
+                <Pill
+                  label="Donor"
+                  color="var(--text-on-donor)"
+                  count={donorCount}
+                  pressed={donorOnly}
+                  onClick={() => {
+                    updateFilters({ donor: donorOnly ? null : "true" });
+                  }}
+                />
+                {/* One group, so a narrow window wraps all three together, never one alone. */}
+                <div className="flex items-center gap-2 border-[var(--border-strong)] min-[1700px]:border-l min-[1700px]:pl-3">
+                  {OPENSHIFT_STATES.map((o) => (
+                    <Pill
+                      key={o.value}
+                      label={o.label}
+                      color={o.color}
+                      count={known(facets?.openshift_state, o.value)}
+                      pressed={openshiftStates.includes(o.value)}
+                      onClick={() => {
+                        toggleMulti("openshift_state", o.value);
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
+                {dropdowns
+                  .map((d) => (
+                    <MultiSelect
+                      key={d.id}
+                      id={d.id}
+                      label={d.label}
+                      selected={d.selected}
+                      options={d.options}
+                      onToggle={(value) => {
+                        toggleMulti(d.param, value);
+                      }}
+                      onClear={() => {
+                        updateFilters({ [d.param]: null });
+                      }}
+                    />
+                  ))}
+                <div className="flex items-center gap-3 border-[var(--border-strong)] min-[1700px]:border-l min-[1700px]:pl-3">
+                  {toggles
+                    .filter((t) => t.param !== "donor")
+                    .map((t) => (
+                      <label
+                        key={t.param}
+                        title={t.title}
+                        className={`relative rounded-md border px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[var(--color-status-info)] ${t.on ? "border-[var(--color-status-info)] bg-[var(--surface-hover)]" : "border-[var(--border-subtle)] bg-[var(--surface-raised)] hover:border-[var(--border-strong)]"}`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="absolute inset-0 cursor-pointer opacity-0"
+                          checked={t.on}
+                          onChange={(e) => {
+                            updateFilters({
+                              [t.param]: e.target.checked ? "true" : null,
+                            });
+                          }}
+                        />
+                        {t.label}
+                        {t.on && facets ? ` (${facets.total})` : ""}
+                      </label>
+                    ))}
+                </div>
+                {filtered && (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="px-1 text-xs text-[var(--color-status-info)] hover:underline"
+                  >
+                    Clear all
+                  </button>
+                )}
               </div>
             </form>
-            {activeFilters.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
-                <span>Filtered by:</span>
-                {activeFilters.map((f) => (
+            {sidebarPicks.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+                {sidebarPicks.map((f) => (
                   <button
-                    key={`${f.key}:${f.value ?? ""}`}
+                    key={`${f.key}:${f.value}`}
                     type="button"
                     onClick={() => {
-                      if (f.value === undefined)
-                        updateFilters({ [f.key]: null });
-                      else toggleMulti(f.key, f.value);
+                      toggleMulti(f.key, f.value);
                     }}
                     title="Remove this filter"
                     className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-raised)] px-2.5 py-1 hover:border-[var(--border-strong)]"
@@ -981,13 +857,6 @@ export function InventoryPage() {
                     <span aria-hidden="true">×</span>
                   </button>
                 ))}
-                <button
-                  type="button"
-                  onClick={clearFilters}
-                  className="text-[var(--color-status-info)] hover:underline"
-                >
-                  Clear filters
-                </button>
               </div>
             )}
           </div>
@@ -1016,9 +885,9 @@ export function InventoryPage() {
                 sortField={sortField}
                 sortDesc={sortDesc}
                 onSortChange={handleSortChange}
-                {...(activeFilters.length > 0
+                {...(activeLabels.length > 0
                   ? {
-                      emptyMessage: `No servers match: ${activeFilters.map((f) => f.label).join(", ")}.`,
+                      emptyMessage: `No servers match: ${activeLabels.join(", ")}.`,
                     }
                   : {})}
               />

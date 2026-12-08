@@ -28,6 +28,8 @@ import {
   FITTED_COLUMNS,
   fitColumnWidths,
   shrinkToFit,
+  fitNameWidth,
+  slackPerColumn,
   tableMinWidth,
 } from "@/features/inventory/columnWidths";
 import type { FittedColumn } from "@/features/inventory/columnWidths";
@@ -273,12 +275,13 @@ export function InventoryTable({
   const columns = useMemo(() => buildColumns(withMce, from), [withMce, from]);
   const fill = useFillViewport<HTMLDivElement>(servers.length);
   const sizingRows = fleet ?? servers;
-  const fitted = useMemo(() => {
+  const { fitted, nameWidth } = useMemo(() => {
     const font = cellFont();
-    return fitColumnWidths(
-      sizingRows,
-      font ? canvasMeasure(font) : (text) => text.length * 7.5,
-    );
+    const measure = font ? canvasMeasure(font) : (text: string) => text.length * 7.5;
+    return {
+      fitted: fitColumnWidths(sizingRows, measure),
+      nameWidth: fitNameWidth(sizingRows, measure),
+    };
   }, [sizingRows]);
   const [box, setBox] = useState(0);
   useEffect(() => {
@@ -292,11 +295,19 @@ export function InventoryTable({
   const shown = FITTED_COLUMNS.filter((c) => ids.includes(c));
   const fixed = ids.reduce((sum, id) => sum + (FIXED_WIDTH[id] ?? 0), 0);
   const sized = shrinkToFit(fitted, shown, fixed, box);
-  const widthOf = (id: string): number | undefined =>
+  const baseWidth = (id: string): number | undefined =>
     FIXED_WIDTH[id] ?? sized[id as FittedColumn];
+  // The row's refresh icon stays narrow; it and Name take no share of the spare width.
+  const shares = ids.filter((id) => id !== "refresh" && baseWidth(id) !== undefined);
+  const others = ids.reduce((sum, id) => sum + (baseWidth(id) ?? 0), 0);
+  const slack = slackPerColumn(others, shares.length, nameWidth, box);
+  const widthOf = (id: string): number | undefined => {
+    const width = baseWidth(id);
+    return width !== undefined && shares.includes(id) ? width + slack : width;
+  };
   const minWidth = tableMinWidth(
-    columns
-      .map((column) => widthOf(column.id ?? ""))
+    ids
+      .map((id) => baseWidth(id))
       .filter((width): width is number => width !== undefined),
     box,
   );
