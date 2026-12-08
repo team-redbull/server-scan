@@ -1095,6 +1095,27 @@ credentials:
   "equivalent to write access to the credential Secret" even though it
   holds no password itself.
 
+### "Fetch now" for standalone Redfish servers (`recheck.redfish`)
+
+Off by default, so a refresh of a `REDFISH_STANDALONE` server answers 409 `SERVER_REFRESH_UNSUPPORTED`. To enable it
+on the **server-scan** release (it puts every BMC password in the Route-exposed API pod, ADR-0064):
+
+```yaml
+recheck:
+  redfish:
+    enabled: true
+    # Both default to what the collectors hub release (fullnameOverride: server-scan) creates:
+    inventoryConfigMap: server-scan-redfish-inventory
+    credentialsSecret: server-scan-redfish-credentials   # "" for one shared login
+```
+
+Both must be in server-scan's namespace; the Secret's key is `credentials.toml`, the ConfigMap's `inventory.toml`.
+`inventoryToml` gives this chart its own copy of the fleet file instead. If the collectors release is not named that
+way, put its real names here. A missing file leaves the 409 and does not stop the pod. Keep the TLS, timeout and GPU
+settings equal to `collectors.redfishStandalone`; `hostBudgetSeconds` is 240 so a refresh ends before the Route's
+300 s, so a BMC that needs the slow GPU path can still only be read by the CronJob. The same switch makes
+`/servers/available` live-recheck standalone servers.
+
 ## Auth (AD login, ADR-0034)
 
 Off by default (`auth.enabled: false`) — every request auto-admits as

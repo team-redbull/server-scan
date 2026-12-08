@@ -1,0 +1,14 @@
+{{- /*
+This chart's own Redfish inventory for the API's live reads (ADR-0064), only when
+`recheck.redfish.inventoryToml` is set; otherwise the collectors release's ConfigMap is mounted.
+*/}}
+{{- $rf := (.Values.recheck | default dict).redfish | default dict }}
+{{- if and $rf.enabled $rf.inventoryToml }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-api-redfish-inventory
+data:
+  inventory.toml: |
+{{ $rf.inventoryToml | indent 4 }}
+{{- end }}

@@ -192,6 +192,10 @@ jobs:
           helm template ci-lint deploy/helm/server-scan \
             --set aci.enabled=true --set aci.bcsUrl=https://bcs.example --set aci.existingSecret=my-bcs \
             --set aci.idracUsername=ci --set aci.idracPassword=ci > /dev/null
+          helm template ci-lint deploy/helm/server-scan --set recheck.redfish.enabled=true > /dev/null
+          helm template ci-lint deploy/helm/server-scan --set recheck.redfish.enabled=true \
+            --set recheck.redfish.inventoryToml='version = 1' --set recheck.redfish.credentialsSecret= \
+            --set recheck.redfish.caBundleConfigMap=my-ca > /dev/null
           # Every collector at once (the hub release with a fake estate on top).
           helm template ci-lint deploy/helm/server-scan-collectors \
             --set collectors.redfishStandalone.enabled=true \
