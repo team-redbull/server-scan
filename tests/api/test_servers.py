@@ -656,6 +656,7 @@ async def test_rows_returns_every_server_as_a_flat_row(
         "serial",
         "bmc_host",
         "macs",
+        "fabrics",
         "leaves",
         "aci_macs",
         "warranty_found",

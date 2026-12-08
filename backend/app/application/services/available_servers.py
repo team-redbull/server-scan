@@ -1125,15 +1125,16 @@ class AvailableServersService:
             pattern (str): The caller's `?pattern=` value.
 
         Returns:
-            dict[str, object]: `{"name": {"$regex": pattern}}`, or an
+            dict[str, object]: A case-insensitive regex clause on `name`, or an
                 `$or` with the configured alias regex added — never both
                 for a pattern that merely contains a token as a substring
                 (ADR-0032).
         """
         alias = self._capacity_aliases.expansion_for(pattern)
-        if alias is None:
-            return {"name": {"$regex": pattern}}
-        return {"$or": [{"name": {"$regex": pattern}}, {"name": {"$regex": alias}}]}
+        clauses: list[dict[str, object]] = [
+            {"name": {"$regex": p, "$options": "i"}} for p in (pattern, alias) if p
+        ]
+        return clauses[0] if alias is None else {"$or": clauses}
 
     async def _recheck(self, server: Server) -> tuple[Server | None, bool]:
         """

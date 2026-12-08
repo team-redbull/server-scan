@@ -80,7 +80,7 @@ function FilterField({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-1 flex-col text-xs font-medium text-[var(--text-secondary)]">
+    <div className="flex min-w-0 flex-col text-xs font-medium text-[var(--text-secondary)]">
       <label htmlFor={id}>{label}</label>
       {children}
     </div>
@@ -561,30 +561,34 @@ export function InventoryPage() {
   }
 
   return (
-    <main className="mx-auto max-w-[1600px] px-8 pt-8 pb-1">
-      <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-        Servers
-      </h1>
-      <p className="mt-1 text-sm text-[var(--text-secondary)]">
-        {facets
-          ? `${facets.total} server${facets.total === 1 ? "" : "s"}`
-          : "Browse and filter discovered servers."}
-        {data && (
-          <span className="ml-2 text-xs text-[var(--text-muted)]">
-            Updated {formatTimestamp(data.generated_at)}
-          </span>
-        )}
-      </p>
-
-      <div className="mt-6 flex items-start gap-4">
-        {clusterOptions && (
-          <ClusterSidebar
-            facets={clusterOptions}
-            mce={mceSel}
-            cluster={clusterSel}
-            onToggle={toggleMulti}
-          />
-        )}
+    /* Full width: the title sits over the cluster sidebar so the filters start at the top. */
+    <main className="px-4 pt-4 pb-1">
+      <div className="flex items-start gap-4">
+        <div className="flex shrink-0 flex-col gap-3 self-start">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+              Servers
+            </h1>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">
+              {facets
+                ? `${facets.total} server${facets.total === 1 ? "" : "s"}`
+                : "Browse and filter discovered servers."}
+            </p>
+            {data && (
+              <p className="text-xs text-[var(--text-muted)]">
+                Updated {formatTimestamp(data.generated_at)}
+              </p>
+            )}
+          </div>
+          {clusterOptions && (
+            <ClusterSidebar
+              facets={clusterOptions}
+              mce={mceSel}
+              cluster={clusterSel}
+              onToggle={toggleMulti}
+            />
+          )}
+        </div>
         <div className="min-w-0 flex-1">
           <div className="mb-4 space-y-3">
             <form
@@ -595,8 +599,9 @@ export function InventoryPage() {
             >
               {/* Search and the selects share one row and shrink to fit, so a wide
             count can never wrap one under another; the toggles own row two. */}
-              <div className="flex items-end gap-3">
-                <label className="flex min-w-0 flex-[1.4] flex-col text-xs font-medium text-[var(--text-secondary)]">
+              {/* Search and the eleven dropdowns: two rows of six, so no value is cut. */}
+              <div className="grid grid-cols-3 items-end gap-x-3 gap-y-2 lg:grid-cols-6">
+                <label className="flex min-w-0 flex-col text-xs font-medium text-[var(--text-secondary)]">
                   Search
                   <input
                     type="text"
@@ -604,7 +609,7 @@ export function InventoryPage() {
                     onChange={(e) => {
                       setSearchInput(e.target.value);
                     }}
-                    placeholder="Name, serial, leaf…"
+                    placeholder="Name, serial, leaf, FI…"
                     title={
                       'Plain text matches anywhere. "10.0.0.1" in quotes must equal the whole value. /10\\.0\\.0\\.(1|13)$/ between slashes is a regular expression.'
                     }

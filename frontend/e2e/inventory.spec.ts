@@ -12,7 +12,7 @@ test.describe("Inventory", () => {
 
     // Search is client-side over the whole fleet (ADR-0033): no request to
     // wait for; the URL and the rows both follow the box after the debounce.
-    await page.getByPlaceholder("Name, serial, leaf…").fill("ocp-dell");
+    await page.getByPlaceholder("Name, serial, leaf, FI…").fill("ocp-dell");
     await expect(page).toHaveURL(/search=ocp-dell/);
     await expect(rows.first().locator("td").nth(1)).toContainText(/ocp-dell/i);
     // A real filter, not a no-op: the seeded fleet has multiple vendors, so
@@ -49,7 +49,7 @@ test.describe("Inventory", () => {
     page,
   }) => {
     await page.goto("/servers");
-    const box = page.getByPlaceholder("Name, serial, leaf…");
+    const box = page.getByPlaceholder("Name, serial, leaf, FI…");
     await expect(page.locator("tbody tr").first()).toBeVisible();
 
     await box.click();
@@ -229,7 +229,7 @@ test.describe("Inventory", () => {
     await expect(rows.first()).toBeVisible();
     // Every visible row belongs to the ticked MCE (the MCE column exists once a row has one).
     const mceCells = await page
-      .locator("tbody tr td:nth-child(5)")
+      .locator("tbody tr td:nth-child(6)")
       .allInnerTexts();
     expect(mceCells.length).toBeGreaterThan(0);
     for (const cell of mceCells) expect(cell.trim()).toBe(mceName);

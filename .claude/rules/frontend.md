@@ -50,13 +50,17 @@ Loaded only when a `frontend/` file is open.
   its widest cell among the rows showing, so a sort that brought `ocp-eres-sfdf-q-rer-gs--ser-s` into view resized every column. Widths are px
   `style`s on the `th`: icon/badge columns fixed (`FIXED_WIDTH`), and since 2026-11-26 MCE, Cluster and Model **fitted to their longest value in
   the whole fleet** (`features/inventory/columnWidths.ts`, canvas `measureText` in the cell font, + padding, cap 224 px), never the page or
-  filtered set, so no sort, page or filter moves them. At 1440 px the box (beside the cluster sidebar) is ~1090 px and cannot hold every value
+  filtered set, so no sort, page or filter moves them. The box beside the cluster sidebar cannot always hold every value
   on one line, so **Name, MCE, Cluster and Model wrap instead of truncating** (break at hyphens, `overflow-wrap:anywhere` for a long token):
-  Name keeps at least `NAME_MIN` (220 px), and `shrinkToFit` (a `ResizeObserver` on the box) narrows the widest of the three first, never
+  Name keeps at least its floor (below), and `shrinkToFit` (a `ResizeObserver` on the box) narrows the widest of the three first, never
   below its floor, so the table never scrolls sideways. The "Contested with" chip wraps under the cluster name (it once spilled into Model). The MCE column is decided by the whole filtered set
   (`withMce` prop), never the current page. Measured in Chromium at 1440 px (2026-11-26): one width set across sorts and pages, no sideways scroll, nothing cut. A new column needs a width there. **BMC
   is sortable** (`bmc_host`, natural order, servers with none last), and a search that is an IPv4 address or the start of one (`10.0.0.1`) sorts by it
   when the URL names no `sort` (`defaultSortField`); an explicit `?sort=` wins.
+- **The inventory page is full width, title over the cluster sidebar** (2026-12-08, no `max-w` on its `main`), so the filters start at
+  the top. A Zone column (64 px, `—` when unset, sortable like BMC, unzoned last both ways) sits between BMC and Installation. Name's floor is `NAME_MIN_WIDE` (250)
+  once the table box is 1100 px or more, else `NAME_MIN` (220); re-measure in Chromium at 1280/1440/1920 after any new column.
+  The 1440 px figures in the next bullets predate this.
 - **The inventory table has no width to spare at 1440px** — with the MCE
   column showing it overflowed its wrapper by ~14px (measured 2026-09, under `table-layout: auto`; since 2026-11-26 the row is sized to the box, so a new column now costs Name and the wrapped columns their width). A new column
   pushes Maintenance off-screen (a `Seen` column was built, measured and
@@ -85,7 +89,7 @@ Loaded only when a `frontend/` file is open.
   Overview shows both, and the XLSX export has both columns; there is no edit control yet, only the admin endpoints. The switch-pair zone (ADR-0075) has no UI at all; its two event types are in `WRITTEN_EVENT_TYPES` ("Switches a + b: zone none -> az1").
 - **`server_type` (`physical`|`vm`) is derived from the vendor** (`server_type_of`, only `KUBEVIRT` is `vm`), never stored:
   on `ServerRow`/`ServerDetail` and shown under the model on the detail page. It has a **Type dropdown** again since 2026-12-02 (operator's call; it was removed 2026-11-24): ticks `?server_type=` like the other
-  filters, so the filter row held nine dropdowns (eleven since the Zone and Conf type dropdowns of 2026-12-06, ADR-0074; measured at 1440 the same day in Chromium: one row, 100 px each, no clipped label, no sideways page scroll); a Sites card's Physical/VM/vendor rows are links even at 0 (an empty list, not the card's own link).
+  filters, so the filter row held nine dropdowns (eleven since the Zone and Conf type dropdowns of 2026-12-06, ADR-0074; on one row they were 77 px each and every value was cut at 1440: the 2026-12-06 "100 px" figure was measured before the rows and sidebar had loaded, so wait for a table row before measuring); a Sites card's Physical/VM/vendor rows are links even at 0 (an empty list, not the card's own link).
 - **The inventory table scrolls inside its own box and the page does not** (2026-11-18, `InventoryTable`): the wrapper is
   `relative overflow-auto overscroll-contain` with a `maxHeight` of `innerHeight` minus its absolute top minus everything under it
   (the rest of its column, `main`'s bottom padding, the footer), re-measured on resize and by a `ResizeObserver` on the column, never from
@@ -135,7 +139,7 @@ Loaded only when a `frontend/` file is open.
   A click also fires `lib/toast.ts`'s `showToast` ("Copied <name>", bottom right); `Toaster` is
   mounted once in `AppLayout` and is `aria-hidden` because the button's own live region announces it.
 - **The inventory search has three forms** (`parseSearch`, ADR-0046): plain substring, `"exact"`,
-  `/regex/`; a bad regex sets an error under the box and keeps every row. **The box owns its text in
+  `/regex/`; it also matches `ServerRow.fabrics` (fabric interconnect names, 2026-12-08; the UCS domain name, none from Intersight); a bad regex sets an error under the box and keeps every row. **The box owns its text in
   local state and the URL follows it after the 300 ms debounce** (2026-11-11): a box whose `value` was the
   URL's `?search=` went through an async router round trip per key, so deleting mid-text threw the caret to
   the end and fast typing lost characters (`1.2.3.4` became `?search=4`). The URL only flows back into the box
@@ -168,7 +172,7 @@ Loaded only when a `frontend/` file is open.
   server never looked up has no status and matches no option. The detail page's Warranty line reads the window from
   `ServerDetail.warranty_expiring_days`, never the fleet query.
 - **The inventory's filter block is one unit in the table's column**
-  (2026-09-21): Search and the eight dropdowns on one row, the toggles
+  (2026-09-21): Search and the eleven dropdowns in a grid of two rows of six (three columns below `lg`, 2026-12-08), the toggles
   beneath, then the "Filtered by" chips — left and right edges equal to
   the table's (measured 240/1408 px at 1440), with the sidebar beside it.
   It is not above the sidebar; do not move Search back into a separate

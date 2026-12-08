@@ -74,7 +74,7 @@ class PlacementService:
 
         Args:
             server_id (str): The server.
-            conf_type (str | None): A normalized `c<digits>[.<digits>]`; `None` clears the override.
+            conf_type (str | None): A normalized conf type; `None` clears the override.
             actor (Actor): Who is changing it.
             request_id (str | None): The originating API request id, if any.
 

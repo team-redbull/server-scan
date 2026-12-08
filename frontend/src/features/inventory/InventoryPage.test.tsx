@@ -233,6 +233,31 @@ describe("InventoryPage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows a Zone column between BMC and Installation, with a dash when unset", async () => {
+    mockRows(() =>
+      jsonResponse(
+        rowsResponse([
+          makeServer({ id: "srv_z", name: "ocp4-zoned", zone: "az2" }),
+          makeServer({ id: "srv_n", name: "ocp4-unzoned", zone: null }),
+        ]),
+      ),
+    );
+
+    renderInventoryPage();
+
+    await screen.findByRole("columnheader", { name: /^zone$/i });
+    const headers = screen
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent?.trim());
+    const at = headers.indexOf("Zone");
+    expect(headers[at - 1]).toMatch(/^BMC/);
+    expect(headers[at + 1]).toMatch(/^Installation/);
+    const cell = (name: string) =>
+      screen.getByText(name).closest("tr")?.querySelectorAll("td")[at];
+    expect(cell("ocp4-zoned")?.textContent).toBe("az2");
+    expect(cell("ocp4-unzoned")?.textContent).toBe("—");
+  });
+
   it("shows the MCE column as soon as one row reports one", async () => {
     mockRows(() =>
       jsonResponse(
@@ -540,7 +565,7 @@ describe("InventoryPage", () => {
       expect(screen.getByText("ucs-cisco-worker-002")).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByPlaceholderText("Name, serial, leaf…"), {
+    fireEvent.change(screen.getByPlaceholderText("Name, serial, leaf, FI…"), {
       target: { value: "isco" },
     });
     await vi.advanceTimersByTimeAsync(300);
@@ -559,7 +584,7 @@ describe("InventoryPage", () => {
       expect(screen.getByText("ucs-cisco-worker-002")).toBeInTheDocument();
     });
     const box = screen.getByPlaceholderText<HTMLInputElement>(
-      "Name, serial, leaf…",
+      "Name, serial, leaf, FI…",
     );
     fireEvent.change(box, { target: { value: "isco" } });
     await waitFor(() => {

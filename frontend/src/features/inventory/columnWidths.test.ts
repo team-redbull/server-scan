@@ -4,6 +4,7 @@ import {
   FITTED_MAX,
   FITTED_MIN,
   NAME_MIN,
+  NAME_MIN_WIDE,
   fitColumnWidths,
   shrinkToFit,
   tableMinWidth,
@@ -55,6 +56,11 @@ describe("tableMinWidth", () => {
 });
 
 describe("shrinkToFit", () => {
+  it("keeps Name wider once the box has room for it", () => {
+    expect(tableMinWidth([44], 1122)).toBe(44 + NAME_MIN_WIDE);
+    expect(tableMinWidth([44], 962)).toBe(44 + NAME_MIN);
+  });
+
   const fitted = { mce_name: 114, cluster_name: 128, model: 172 };
   const all = ["mce_name", "cluster_name", "model"] as const;
 
@@ -67,7 +73,7 @@ describe("shrinkToFit", () => {
   });
 
   it("shrinks the widest column first so Name keeps its minimum", () => {
-    const box = 516 + NAME_MIN + 114 + 128 + 140;
+    const box = 516 + NAME_MIN_WIDE + 114 + 128 + 140;
     const widths = shrinkToFit(fitted, all, 516, box);
     expect(widths).toEqual({ mce_name: 114, cluster_name: 128, model: 140 });
   });

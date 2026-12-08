@@ -150,6 +150,16 @@ function buildColumns(
       },
       enableSorting: true,
     }),
+    columnHelper.accessor("zone", {
+      id: "zone",
+      header: "Zone",
+      cell: (info) => (
+        <span className="text-[var(--text-secondary)]">
+          {info.getValue<string | null>() ?? "—"}
+        </span>
+      ),
+      enableSorting: true,
+    }),
     // Accessor stays on the FIELD: returning the row would sort by object
     // identity. The reservation is read from `row.original` instead, so what is
     // rendered changes without changing what is sorted.
@@ -288,6 +298,7 @@ export function InventoryTable({
     columns
       .map((column) => widthOf(column.id ?? ""))
       .filter((width): width is number => width !== undefined),
+    box,
   );
 
 

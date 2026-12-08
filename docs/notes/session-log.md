@@ -8,6 +8,16 @@ is the narrative a session reads to pick up where the last one stopped.
 
 ---
 
+**2026-12-06 — three features in one PR: `smbios_serial` (ADR-0016 update), a server's zone and conf type (ADR-0074) and a switch pair's zone (ADR-0075).**
+Moved to `docs/notes/session-log.md`: `Conf.rack_units` (PR #54).
+
+**Branch `feat/aten-smbios-serial`.** (1) `smbios_serial = true` in the redfish inventory (host/group/defaults, off by default) makes
+`aten.py` read `SYSTEM/@SN` from `/cgi/ipmi.cgi` and `mapping._resolve_serial` prefer it; any failure only warns. It also names the
+failure stub. **Turning it on mints new documents: 27 old ones (25 `hp` board-`Version` serials + 2 serial-less stubs) are the
+operator's to delete by id after the first flagged run.** Not covered: the BMC's concurrent-session ceiling (never probed).
+(2) `Server.zone` (admin only, `PUT /servers/{id}/zone`, list `ZONES`) and `Server.conf_type` (read from the name, or the admin's
+`conf_type_override` via `PUT /servers/{id}/conf-type`), both filters and inventory dropdowns, empty until set. No edit control in the UI yet. (3) `GET|PUT|DELETE /switch-pairs/zone` (ADR-0075): the zone of a pair of leaves or FIs, in a new `switch_pair_zones` collection.
+
 **2026-12-02 — `Conf.rack_units`, an optional height in U (ADR-0061 added 2026-12-02).**
 Shipped as PR #54 (merged). `Conf.rack_units: int | None = None`: absent or `null` loads fine and is
 never `unreadable`; the writer must store it. `/confs` has a Size column (`2U`), a Height line under Identity and searches by

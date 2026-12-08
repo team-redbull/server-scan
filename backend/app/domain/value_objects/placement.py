@@ -10,11 +10,11 @@ import re
 
 ZONES: tuple[str, ...] = ("az1", "az2", "az3")
 
-# `c`, ASCII digits, and at most one `.digits`: c203, c2, c2.1.
-CONF_TYPE_PATTERN = re.compile(r"c[0-9]+(?:\.[0-9]+)?")
+# `c`, ASCII digits, at most one `.digits`, at most one letter: c203, c2.1, c206d, c2.2d.
+CONF_TYPE_PATTERN = re.compile(r"c[0-9]+(?:\.[0-9]+)?[a-z]?")
 # Alone in the name: no letter or digit around it, and no second `.digits` (c2.1.3 is not one).
 _CONF_TYPE_IN_NAME = re.compile(
-    r"(?<![a-z0-9])c[0-9]+(?:\.[0-9]+)?(?![a-z0-9]|\.[0-9])", re.IGNORECASE | re.ASCII
+    r"(?<![a-z0-9])c[0-9]+(?:\.[0-9]+)?[a-z]?(?![a-z0-9]|\.[0-9])", re.IGNORECASE | re.ASCII
 )
 
 
@@ -26,7 +26,7 @@ def normalize_conf_type(value: str) -> str | None:
         value (str): The candidate, e.g. `"C203"` or `"c2.1"`.
 
     Returns:
-        str | None: The lowercase value, `None` when it is not `c<digits>[.<digits>]`.
+        str | None: The lowercase value, `None` when it is not `c<digits>[.<digits>][letter]`.
     """
     lowered = value.strip().lower()
     return lowered if CONF_TYPE_PATTERN.fullmatch(lowered) else None

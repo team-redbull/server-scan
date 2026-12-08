@@ -268,6 +268,8 @@ for that item, so a caller that *needs* freshness (rather than merely
 preferring it) can tell the difference and decide for itself — this
 endpoint does not silently claim freshness it didn't get.
 
+(2026-12-08: an operator can now mount those files into the API, off by default; ADR-0064.)
+
 **`REDFISH_STANDALONE` is the one collector this degrades for by
 construction, not by configuration gap**, and that is a deliberate,
 narrower decision than the general one above: its per-host credentials
@@ -720,3 +722,9 @@ raises `NotThisManagersServerError`, answered from Mongo with outcome `skipped_f
 always `false`, and `health` is replaced by `max_health` (that tier and every better one). The recheck described
 above now belongs to `POST /servers/available`, which tries up to `INVENTORY_AVAILABLE_MAX_ATTEMPTS` candidates
 and answers every miss, a vendor failure included, with a 503 `NO_AVAILABLE_SERVER`; it which locks each candidate first (decision 3's "no reservation" no longer holds for it).
+
+## Update (2026-12-08): `pattern` is case-insensitive
+
+The operator asked for every search to ignore case; `?pattern=` (GET and POST) was the one that did not. The `$regex`
+on `name` now carries `$options: "i"`, the capacity alias with it. A caller that relied on case to narrow a match gets
+more candidates; `name=` was already case-insensitive.

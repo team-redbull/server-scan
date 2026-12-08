@@ -4,6 +4,7 @@ export const SORTABLE_FIELDS = [
   "name",
   "model",
   "bmc_host",
+  "zone",
   "openshift_state",
   "cluster_name",
   "mce_name",

@@ -8,10 +8,14 @@ without a cluster.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from app.domain.enums import OpenShiftState
+
+# Up to the domain's first dot; a conf id's own dot (`c2.1`) belongs to the name.
+_SHORT_NAME = re.compile(r"(?:(?<![a-z0-9])c[0-9]+\.[0-9]+|[^.])*")
 
 
 def name_excluded(hostname: str, exclude_name_parts: tuple[str, ...]) -> bool:
@@ -40,14 +44,14 @@ def clean_hostname(raw: object) -> str | None:
 
     Returns:
         str | None: Lowercased, whitespace-stripped, with any trailing DNS
-            domain removed. `None` for anything empty — never `""`, which
+            domain removed (never at a conf id's dot). `None` for anything empty — never `""`, which
             is the distinction the two-step read in `agent_observation`
             depends on.
     """
     if not isinstance(raw, str):
         return None
-    host = raw.strip().lower().split(".", 1)[0]
-    return host or None
+    match = _SHORT_NAME.match(raw.strip().lower())
+    return (match.group() if match else "") or None
 
 
 @dataclass(frozen=True, slots=True)

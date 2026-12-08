@@ -49,3 +49,14 @@ stored document") and production can never read fake data. A mismatched seed or 
 - `POST /servers/available` is no longer the only endpoint that reaches a vendor manager.
 - No stored shape changed: one new `EventType` value, two new error codes. Once a refresh has been used, an
   older API image cannot decode the `SERVER_REFRESHED` events, so do not roll the API back past this release.
+
+## Update (2026-12-08): standalone Redfish can be switched on
+
+The operator wants "Fetch now" on standalone servers. Helm `recheck.redfishStandalone.enabled` (off by default) mounts the fleet
+file and per-host logins into the API pod, by default the collectors hub release's own ConfigMap and Secret so there is
+one copy to maintain (or `inventoryToml` for a separate one). The default stays closed because the cost is real: a
+compromise of the Route-exposed pod would then yield every standalone BMC's password. Mounts are `optional`, and an
+unreadable file is a `ManagerNotConfiguredError`, so a wrong name gives the old 409, never a stuck pod. The Redfish
+settings are repeated here (a chart cannot read another release's values) and the host budget is 240 s, not 600, to
+end inside the Route timeout.
+

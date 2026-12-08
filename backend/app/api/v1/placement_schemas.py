@@ -47,7 +47,7 @@ class ConfTypeRequest(BaseModel):
     @classmethod
     def _well_formed(cls, value: str | None) -> str | None:
         """
-        Reject a value that is not `c<digits>` with at most one `.<digits>`.
+        Reject a value that is not `c<digits>[.<digits>][letter]`.
 
         Args:
             value (str | None): The submitted conf type.
@@ -63,6 +63,6 @@ class ConfTypeRequest(BaseModel):
         normalized = normalize_conf_type(value)
         if normalized is None:
             raise ValueError(
-                "conf_type must look like c203 or c2.1 (c, digits, at most one .digits)"
+                "conf_type must look like c203, c2.1 or c2.2d (c, digits, .digits, one letter)"
             )
         return normalized

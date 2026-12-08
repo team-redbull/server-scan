@@ -45,6 +45,7 @@ token, everything works except events, which answer `403`.
 | Servers matching vendor / site / zone / conf type / health / role / cluster | `GET /api/v1/servers` with filters (below); zone is `az1`-`az3`, conf type like `c206` or `c2.1`, both accept `unassigned` |
 | The zone of a pair of switches (two leaves or FIs, any order) | `GET /api/v1/switch-pairs/zone?switch=leaf-1140&switch=leaf-1141`: `{switches, zone}`, or `404` when nobody mapped that pair |
 | Free-text find by part of a name, serial or model | `GET /api/v1/servers?search=<text>` |
+| Servers connected to a fabric interconnect (Cisco UCS; the name is the UCS domain's, shared by FI-A and FI-B) | `GET /api/v1/servers?search=fi-tlv-12` (a prefix match, so `fi-tlv-1` also matches `fi-tlv-12`; list items carry no fabric names, so confirm with `fabrics` from `/servers/rows`) |
 | Servers on a leaf switch or switch-port MAC (Dell) | `GET /api/v1/servers?search=leaf-625` (or the MAC) |
 | Counts or group-bys across the whole fleet (per site, per health) | `GET /api/v1/sites` first; for anything else `GET /api/v1/servers/rows`, then `jq` |
 | One server in full detail (hardware, NICs, BMC, health reasons) | `GET /api/v1/servers/{id}` (id comes from a list result) |
@@ -64,7 +65,7 @@ keys are exactly: `site_id`, `zone` (`az1`/`az2`/`az3`), `conf_type` (e.g. `c203
 a wrong guess is cheap - but do not invent filters; use `/servers/rows` + `jq` for anything
 else (model, MCE, MAC, BMC host, reachability).
 
-Values are case-sensitive:
+Filter values are case-sensitive (`search`, `name`, `pattern` and an events `server_name` are not):
 
 - `vendor`: `dell` `cisco` `hp` `standalone` `kubevirt` (HPE is `hp`; `kubevirt` is an OpenShift Virtualization VM)
 - `site_id`: the lowercase site code, e.g. `tlv`; `unassigned` for servers whose name has no site. List the real codes with `GET /api/v1/sites`.

@@ -287,9 +287,9 @@ long form of each entry is in the 2026-09-13 archive.
   what a BMH/NMState generator consumes: `bmc_vendor` in bmhgen's
   `HP`/`DELL`/`CISCO`/`INTERSIGHT`, bare BMC host, ordered MACs, per-interface
   `os_name`) — do not grow it back. **The API pod mounts the
-  collectors release's credentials Secret** (`recheck.credentialsSecret`, optional, ADR-0060) except
-  `REDFISH_STANDALONE`'s per-host TOML files (CronJob-only, so BMC passwords
-  stay out of the Route-exposed pod). The POST's lock is what stops
+  collectors release's credentials Secret** (`recheck.credentialsSecret`, optional, ADR-0060);
+  `REDFISH_STANDALONE`'s inventory and per-host passwords reach it only with `recheck.redfishStandalone.enabled` (off by default,
+  ADR-0064 2026-12-08), which defaults to the collectors release's ConfigMap and Secret. The POST's lock is what stops
   two callers drawing one server; it is not idempotent by `workflow_id` (ADR-0063).
 - **A server's warranty is copied, never joined, and never a health reason** (ADR-0070): `Server.warranty` comes from the
   operator's read-only collection on create, "Fetch now" and the monthly `tools.sync_warranty` only (every other run carries it
@@ -373,6 +373,8 @@ long form of each entry is in the 2026-09-13 archive.
   own candidates, not the whole run** (ADR-0036, 2026-09-27: one unreachable
   node once froze a cluster's releases indefinitely); a duplicate's ambiguous
   pair is held back, a plain miss holds back nothing else.
+- **A server name may contain a dot** (`ocp-c2.1-...`), so never cut a hostname at its first dot: `clean_hostname` keeps a conf id's dot and
+  strips only a real domain (ADR-0024, 2026-12-08).
 - **A server's site is parsed from its name** (`parse_site_code`), never
   configured per manager; ambiguous = `None` ("Unassigned"). Matching is
   substring-within-a-token (operator's call, 2026-09-09: `ocp4-tlvx-01`
@@ -395,7 +397,7 @@ long form of each entry is in the 2026-09-13 archive.
   other type is one manager per type. Collectors set `INVENTORY_AUTH_ENABLED=false` (unless the hub release mounts the API's auth Secret and consumes its ConfigMap, ADR-0060) and use no Redis.
 - **A zone is set only by an admin and a conf type is read from the name unless overridden** (ADR-0074): `Server.zone` (`ZONES` in
   `value_objects/placement.py`, the one list to edit) is never written by a collector and ingest carries it forward; `conf_type`
-  (`c203`, `c2.1`) is `parse_conf_type(name)` on every ingest unless `conf_type_override` is set (`PUT /servers/{id}/conf-type`, `null`
+  (`c203`, `c2.1`, `c2.2d`: the trailing letter is part of it) is `parse_conf_type(name)` on every ingest unless `conf_type_override` is set (`PUT /servers/{id}/conf-type`, `null`
   clears it). Both empty until set, both filters (`unassigned` = none); the frontend's `ZONES` in `api/sites.ts` must follow the backend's.
 - **A switch pair's zone is its own collection and no server reads it** (ADR-0075): `switch_pair_zones`, `_id` = the two lowercased, sorted
   names joined by `|`, so order and case never matter; `GET /switch-pairs/zone?switch=a&switch=b` (any caller) and admin `PUT`/`DELETE` on the
@@ -503,12 +505,10 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-12-06 — three features in one PR: `smbios_serial` (ADR-0016 update), a server's zone and conf type (ADR-0074) and a switch pair's zone (ADR-0075).**
-Moved to `docs/notes/session-log.md`: `Conf.rack_units` (PR #54).
-
-**Branch `feat/aten-smbios-serial`.** (1) `smbios_serial = true` in the redfish inventory (host/group/defaults, off by default) makes
-`aten.py` read `SYSTEM/@SN` from `/cgi/ipmi.cgi` and `mapping._resolve_serial` prefer it; any failure only warns. It also names the
-failure stub. **Turning it on mints new documents: 27 old ones (25 `hp` board-`Version` serials + 2 serial-less stubs) are the
-operator's to delete by id after the first flagged run.** Not covered: the BMC's concurrent-session ceiling (never probed).
-(2) `Server.zone` (admin only, `PUT /servers/{id}/zone`, list `ZONES`) and `Server.conf_type` (read from the name, or the admin's
-`conf_type_override` via `PUT /servers/{id}/conf-type`), both filters and inventory dropdowns, empty until set. No edit control in the UI yet. (3) `GET|PUT|DELETE /switch-pairs/zone` (ADR-0075): the zone of a pair of leaves or FIs, in a new `switch_pair_zones` collection.
+**2026-12-08 — fix: `nodes-status` truncated `ocp-c2.1-...` hostnames to `ocp-c2` (ADR-0024 update).**
+Branch `fix/dotted-conf-hostname`. Needs each `nodes-status` release (and KubeVirt collectors, which share `clean_hostname`) on the new image.
+Same branch: `parse_conf_type` now reads a single letter suffix as part of the conf type (`c2.2d`, `c206d`; ADR-0074).
+Also on it: the inventory filters are two rows of six (they were cut at 1440), and search finds a fabric interconnect's servers
+(`ServerRow.fabrics`; UCS domain name only, Intersight has none). Also: full-width inventory with a sortable Zone column,
+`?pattern=` ignores case, and Helm `recheck.redfishStandalone.enabled` (off by default, ADR-0064) lets "Fetch now" read standalone
+servers; never tried against a real BMC. Moved to `docs/notes/session-log.md`: the 2026-12-06 entry (PR #57).

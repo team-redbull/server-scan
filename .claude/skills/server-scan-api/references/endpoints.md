@@ -42,7 +42,7 @@ Weak ETag: send `If-None-Match` to get a bodiless 304 when nothing changed.
 `ServerRow`: `id, name, vendor, server_type (physical|vm; vm = a KubeVirt VM), model, site_id, zone, conf_type, source_provider, installation_type, health,
 health_reasons[] ({severity, message, policy_key, policy_name}: each fired policy, message = its policy name when it has none; empty for HEALTHY),
 maintenance, reservation, openshift_state, cluster_name, mce_name, openshift_reported_name,
-contested_with, profile_template_name, last_seen_at, stale, reachable, serial, bmc_host, macs[], leaves[], aci_macs[], warranty_found, warranty_expires_on`.
+contested_with, profile_template_name, last_seen_at, stale, reachable, serial, bmc_host, macs[], fabrics[] (fabric interconnect / UCS domain names; empty for Intersight and non-Cisco), leaves[], aci_macs[], warranty_found, warranty_expires_on`.
 Warranty (ADR-0070): `warranty_found` null = never looked up (a VM, warranty off), false = no record for the serial;
 `warranty_expires_on` is an ISO date, null when the record's date was empty. Expired / expiring is computed by the
 caller against today and `warranty_expiring_days`; it is never part of `health`. There is no server-side warranty filter: use `jq`.
@@ -77,7 +77,7 @@ guest's virtual CPU (often null).
 
 `GET /api/v1/servers/available` - assignable servers for a BareMetalHost, read from the stored data
 (no live recheck, no lock; `live_recheck_performed` is always `false`). Exactly one of `name` (exact,
-case-insensitive) or `pattern` (MongoDB regex on the name). Optional: `count` (pattern mode, default 1, max 20),
+case-insensitive) or `pattern` (MongoDB regex on the name, case-insensitive). Optional: `count` (pattern mode, default 1, max 20),
 `vendor`, `source_provider`, `max_health` (the worst acceptable tier, every better one allowed: `HEALTHY`,
 `WARNING`, `MAJOR` (default) or `CRITICAL`; `UNKNOWN` is a 400; the old `health` is a 400), filled best first,
 `min_nic_macs` (0-16; pass 1+ for a BMH, 2 for bonding).
@@ -173,14 +173,14 @@ with `switches`, `before`, `after`; `SWITCH_PAIR_ZONE_REMOVED` with `switches`, 
 
 `PUT /api/v1/servers/{id}/zone` (body `{"zone": "az1"|"az2"|"az3"|null}`, null clears) and
 `PUT /api/v1/servers/{id}/conf-type` (body `{"conf_type": "c203"|"c2.1"|...|null}`; null removes the override and the name
-speaks again; 422 for a value outside the list or not `c<digits>[.<digits>]`), each returns the `ServerDetail` and is audited
+speaks again; 422 for a value outside the list or not `c<digits>[.<digits>]` with an optional single letter, e.g. `c2.2d`, which is its own conf type, distinct from `c2.2`), each returns the `ServerDetail` and is audited
 (`SERVER_ZONE_CHANGED`, `SERVER_CONF_TYPE_CHANGED`; a no-op writes nothing). `ServerDetail` also carries `conf_type_override`.
 `PUT|DELETE /api/v1/servers/{id}/maintenance`, `POST|DELETE /api/v1/servers/{id}/reservation`
 (install lock, ADR-0035), `POST /api/v1/servers/{id}/reclassify`,
 `POST /api/v1/servers/{id}/health/recalculate`, `POST /api/v1/servers/{id}/refresh` (reads that one
 server from its vendor manager now and returns the `ServerDetail`; `revision` moves only if its data
 changed; 409 `SERVER_REFRESH_UNSUPPORTED` when the API is not connected to that manager, e.g. standalone
-Redfish, 409 `SERVER_NOT_AT_MANAGER` when the manager no longer reports it, 503 when the manager fails;
+Redfish unless the operator enabled `recheck.redfishStandalone`, 409 `SERVER_NOT_AT_MANAGER` when the manager no longer reports it, 503 when the manager fails;
 audited as `SERVER_REFRESHED`), and `DELETE /api/v1/servers/{id}` (removes the server from the database, 204;
 409 `SERVER_DELETE_BLOCKED` with the reasons in `details.blockers` while it is in use by OpenShift, reserved or
 in maintenance; `?force=true` deletes it anyway; 404 for an unknown id; audited as `SERVER_DELETED` with `forced` and
