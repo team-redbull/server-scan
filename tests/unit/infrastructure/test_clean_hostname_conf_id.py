@@ -20,6 +20,7 @@ pytestmark = pytest.mark.unit
         ("ocp-c2.example.com", "ocp-c2"),
         ("compute-5.example.com", "compute-5"),
         ("abc2.1.example.com", "abc2"),
+        ("ocp-c2.2g-mtl-nyc-xyz987ab.example.com", "ocp-c2.2g-mtl-nyc-xyz987ab"),
         ("node1", "node1"),
         (".example.com", None),
     ],

@@ -91,6 +91,8 @@ class TestNormalizeSwitchPair:
         ("ocp-c2.2d-mtl-nyc-xyz987ab", "c2.2d"),
         ("ocp-C206D-mtl-tlv-abc123xy", "c206d"),
         ("ocp-c2.2-mtl-nyc-xyz987ab", "c2.2"),
+        ("ocp-c201n-mtl-tlv-abc123xy", "c201n"),
+        ("ocp-c2.2g-mtl-nyc-xyz987ab", "c2.2g"),
     ],
 )
 def test_a_letter_suffix_is_part_of_the_conf_type(name: str, expected: str) -> None:
