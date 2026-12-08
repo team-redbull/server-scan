@@ -155,6 +155,7 @@ def _openmanage_provider(
             pcie_gpu_max_devices=settings.redfish_pcie_gpu_max_devices,
             pcie_gpu_max_gpus=settings.redfish_pcie_gpu_max_gpus,
             pcie_gpu_models=_pcie_gpu_models(settings),
+            pcie_gpu_concurrency=settings.redfish_pcie_gpu_concurrency,
         )
 
     return OpenManageProvider(
@@ -262,6 +263,7 @@ def _redfish_provider(
         pcie_gpu_max_devices=settings.redfish_pcie_gpu_max_devices,
         pcie_gpu_max_gpus=settings.redfish_pcie_gpu_max_gpus,
         pcie_gpu_models=_pcie_gpu_models(settings),
+        pcie_gpu_concurrency=settings.redfish_pcie_gpu_concurrency,
     )
 
 

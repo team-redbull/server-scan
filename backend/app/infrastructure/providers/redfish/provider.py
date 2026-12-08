@@ -22,7 +22,7 @@ import asyncio
 import contextlib
 import dataclasses
 import random
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextvars import ContextVar
 from typing import Any
 
@@ -211,6 +211,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
         pcie_gpu_max_devices: int = 50,
         pcie_gpu_max_gpus: int = 16,
         pcie_gpu_models: dict[tuple[str, str], str] | None = None,
+        pcie_gpu_concurrency: int = 1,
         client_factory: Callable[[RedfishTarget], Any] | None = None,
         aten_factory: Callable[[RedfishTarget], Any] | None = None,
     ) -> None:
@@ -235,6 +236,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
                 been seen.
             pcie_gpu_max_gpus (int): Stop once this many GPUs are found
                 among the scanned devices.
+            pcie_gpu_concurrency (int): `PCIeDevice` reads in flight at once per BMC.
             pcie_gpu_models (dict[tuple[str, str], str] | None): PCI ID
                 -> model overrides, already merged over the built-in
                 table by the factory — see ADR-0016's 2026-09-16 update.
@@ -256,6 +258,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
         self._pcie_gpu_detection = pcie_gpu_detection
         self._pcie_gpu_max_devices = pcie_gpu_max_devices
         self._pcie_gpu_max_gpus = pcie_gpu_max_gpus
+        self._pcie_gpu_concurrency = max(1, pcie_gpu_concurrency)
         self._pcie_gpu_models = (
             _BUILTIN_PCI_DEVICE_MODELS if pcie_gpu_models is None else pcie_gpu_models
         )
@@ -281,6 +284,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
             read_timeout=self._read_timeout,
             tls_min_version=self._tls_min_version,
             debug_http=self._debug_http,
+            max_connections=self._pcie_gpu_concurrency,
         )
 
     def _new_aten_client(self, target: RedfishTarget) -> AtenSmbiosClient:
@@ -1328,18 +1332,16 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
         truncated = False
 
         direct_refs = pcie_device_refs(system)
+        read: set[str] = set()
         if direct_refs:
-            for ref in direct_refs[:max_devices]:
-                try:
-                    device = await client.get(f"{validate_odata_id(ref)}?{_PCIE_SELECT}")
-                except (
-                    RedfishForbiddenError,
-                    RedfishProtocolError,
-                    RedfishUnreachableError,
-                ) as exc:
-                    _warn("redfish.resource_skipped", resource=ref, error=str(exc))
+            refs = direct_refs[:max_devices]
+            for ref, device in zip(refs, await self._fetch_devices(client, refs), strict=True):
+                if isinstance(device, RedfishError):
+                    _warn("redfish.resource_skipped", resource=ref, error=str(device))
                     continue
-                found[str(device.get("@odata.id") or ref)] = device
+                key = str(device.get("@odata.id") or ref)
+                found[key] = device
+                read.update((ref, key))
             truncated = truncated or len(direct_refs) > max_devices
 
         remaining = max_devices - len(found)
@@ -1351,7 +1353,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
                 if path:
                     try:
                         collected, collection_truncated = await self._paged_members(
-                            client, validate_odata_id(path), max_members=remaining
+                            client, validate_odata_id(path), max_members=remaining, skip=read
                         )
                     except (
                         RedfishForbiddenError,
@@ -1376,8 +1378,57 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
             pci_device_models=self._pcie_gpu_models,
         )
 
+    async def _fetch_devices(
+        self, client: Any, refs: Sequence[Any]
+    ) -> list[dict[str, Any] | RedfishError]:
+        """
+        Read `PCIeDevice`s a few at a time; a failure that may be load gets one more try alone.
+
+        Args:
+            client (Any): The authenticated client.
+            refs (Sequence[Any]): The devices' `@odata.id`s.
+
+        Returns:
+            list[dict[str, Any] | RedfishError]: One body or error per ref, in order.
+        """
+        slots = asyncio.Semaphore(self._pcie_gpu_concurrency)
+
+        async def one(ref: Any) -> dict[str, Any] | RedfishError:
+            async with slots:
+                try:
+                    return await client.get(f"{validate_odata_id(ref)}?{_PCIE_SELECT}")
+                except (
+                    RedfishForbiddenError,
+                    RedfishProtocolError,
+                    RedfishUnreachableError,
+                ) as exc:
+                    return exc
+
+        tasks = [asyncio.ensure_future(one(ref)) for ref in refs]
+        try:
+            results = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        if self._pcie_gpu_concurrency > 1:
+            for index, result in enumerate(results):
+                if isinstance(result, RedfishUnreachableError) or (
+                    isinstance(result, RedfishProtocolError)
+                    and getattr(result, "status_code", None) != 404
+                ):
+                    results[index] = await one(refs[index])
+        return results
+
     async def _paged_members(
-        self, client: Any, path: str, *, max_members: int, allow_expand: bool = True
+        self,
+        client: Any,
+        path: str,
+        *,
+        max_members: int,
+        allow_expand: bool = True,
+        skip: set[str] | None = None,
     ) -> tuple[list[dict[str, Any]], bool]:
         """
         Page a collection up to `max_members`, using `$expand` when the BMC advertises it.
@@ -1390,6 +1441,7 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
             max_members (int): Stop once this many members are collected.
             allow_expand (bool): False retries a collection whose first
                 `$expand`ed page came back suspiciously empty.
+            skip (set[str] | None): `@odata.id`s already read: not fetched again, not counted.
 
         Returns:
             tuple[list[dict[str, Any]], bool]: The members (each a full
@@ -1414,22 +1466,23 @@ class RedfishStandaloneProvider(ServerInventoryProvider):
                         advertised=advertised,
                     )
                     return await self._paged_members(
-                        client, path, max_members=max_members, allow_expand=False
+                        client, path, max_members=max_members, allow_expand=False, skip=skip
                     )
             first_page = False
+            links: list[Any] = []
             for member in page_members:
-                if len(members) >= max_members:
+                if len(members) + len(links) >= max_members:
                     break
-                if not isinstance(member, dict):
+                if not isinstance(member, dict) or (skip and member.get("@odata.id") in skip):
                     continue
                 if "@odata.type" in member:
                     members.append(member)
                 else:
-                    # Not pre-expanded — $select alone narrows this one
-                    # resource's body; re-requesting $expand on a single
-                    # member (rather than the collection) buys nothing.
-                    ref = validate_odata_id(member.get("@odata.id"))
-                    members.append(await client.get(f"{ref}?{_PCIE_SELECT}"))
+                    links.append(member.get("@odata.id"))
+            for device in await self._fetch_devices(client, links):
+                if isinstance(device, RedfishError):
+                    raise device
+                members.append(device)
             raw_next = page.get("Members@odata.nextLink")
             next_path = validate_odata_id(raw_next) if raw_next else None
         return members, next_path is not None

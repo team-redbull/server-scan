@@ -461,6 +461,7 @@ recheck:
     pcieGpuMaxDevices: 250
     pcieGpuMaxGpus: 16
     pcieGpuModels: ""
+    pcieGpuConcurrency: 3
 
 # Shared by this chart's two CronJobs, `prune-servers` and `prune-events`.
 # Every collector CronJob, its logins and its schedule live in the separate

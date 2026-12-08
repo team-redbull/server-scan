@@ -200,6 +200,8 @@ the global and filter on the override, silently.
   response — capped by `_MAX_REAUTHS` per `RedfishClient` instance, never
   raising `RedfishAuthError` for it; `_login`'s own 401 stays untouched
   and never retried (ADR-0016, 2026-09-17 update).
+- **The PCIe GPU scan never reads a device twice and reads 3 at once** (ADR-0016, 2026-12-08):
+  `pcieGpuConcurrency` (1 = serial) also sets the client's `max_connections`; a parallel failure is retried alone.
 - **`REDFISH_STANDALONE`'s `smbios_serial = true`** (ADR-0016, 2026-12-06): on an ATEN-based iLO4-class BMC Redfish's
   `SerialNumber` is the SMBIOS *Version* string, the real serial is only at `POST /cgi/ipmi.cgi` (`aten.py`, login
   fields `name`/`pwd`). Opt-in per host/group/default, never probed otherwise (a wrong-firmware login can count

@@ -27,6 +27,7 @@ from app.domain.ports.provider import ProviderServer
 from app.infrastructure.providers.redfish.client import (
     RedfishClient,
     RedfishProtocolError,
+    RedfishUnreachableError,
     validate_odata_id,
 )
 from app.infrastructure.providers.redfish.mapping import memory_bytes
@@ -1448,3 +1449,64 @@ class TestVolumeShapes:
             "RAID.Slot.1-1",
             "RAID.Slot.1-1",
         ]
+
+
+class TestPcieScanCost:
+    """Both `PCIeDevices` shapes usually name the same devices, and BMCs are slow."""
+
+    async def test_a_device_in_both_shapes_is_read_once(self) -> None:
+        both = [f"/redfish/v1/Chassis/Self/PCIeDevices/{i}" for i in range(3)]
+        only_in_collection = "/redfish/v1/Chassis/Self/PCIeDevices/3"
+        devices = {path: _pcie_nic(path) for path in both}
+        devices[only_in_collection] = _pcie_gpu(only_in_collection)
+        resources = _with_pcie_devices(minimal_service(), devices=devices)
+        resources["/redfish/v1/Systems/1"]["PCIeDevices"] = [{"@odata.id": path} for path in both]
+        with RedfishFixture(resources) as fixture:
+            servers = await _collect(
+                _provider(fixture.port, pcie_gpu_detection=True, pcie_gpu_concurrency=3)
+            )
+        reads = [path.split("?")[0] for _, path in fixture.requests]
+        assert [reads.count(path) for path in [*both, only_in_collection]] == [1, 1, 1, 1]
+        assert len(servers[0].gpus or ()) == 1
+
+    @pytest.mark.parametrize("limit", [1, 3])
+    async def test_reads_are_capped_and_a_failure_under_load_is_retried_alone(
+        self, limit: int
+    ) -> None:
+        in_flight, peak, calls = 0, 0, []
+
+        class Bmc:
+            async def get(self, path: str) -> dict[str, Any]:
+                nonlocal in_flight, peak
+                in_flight += 1
+                peak = max(peak, in_flight)
+                calls.append(path)
+                await asyncio.sleep(0)
+                busy = in_flight > 1
+                in_flight -= 1
+                if busy:
+                    raise RedfishUnreachableError("busy")
+                return {"@odata.id": path.split("?")[0]}
+
+        provider = _provider(1, pcie_gpu_concurrency=limit)
+        results = await provider._fetch_devices(Bmc(), [f"/redfish/v1/d/{i}" for i in range(7)])
+        assert peak == limit
+        assert [r["@odata.id"] for r in results if isinstance(r, dict)] == [
+            f"/redfish/v1/d/{i}" for i in range(7)
+        ]
+
+    async def test_parallel_401s_on_one_dead_session_log_in_once(self) -> None:
+        client = RedfishClient(
+            target=_target(1), connect_timeout=1, read_timeout=1, max_connections=5
+        )
+        client._token = "old"
+        logins: list[int] = []
+
+        async def login() -> None:
+            logins.append(1)
+            await asyncio.sleep(0)
+            client._token = "new"
+
+        client._login = login  # ty: ignore[invalid-assignment]
+        await asyncio.gather(*(client._reauthenticate("old", "/d") for _ in range(5)))
+        assert len(logins) == 1

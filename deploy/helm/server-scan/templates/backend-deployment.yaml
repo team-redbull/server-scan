@@ -160,6 +160,8 @@ spec:
               value: {{ $rf.pcieGpuMaxDevices | default 250 | quote }}
             - name: INVENTORY_REDFISH_PCIE_GPU_MAX_GPUS
               value: {{ $rf.pcieGpuMaxGpus | default 16 | quote }}
+            - name: INVENTORY_REDFISH_PCIE_GPU_CONCURRENCY
+              value: {{ $rf.pcieGpuConcurrency | default 3 | quote }}
             - name: INVENTORY_REDFISH_PCIE_GPU_MODELS
               value: {{ $rf.pcieGpuModels | default "" | quote }}
             {{- end }}

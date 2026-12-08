@@ -505,7 +505,7 @@ When you finish yours, move this entry to the top of
 `git log`, and the ADR each entry names are the record; this is the
 handoff.
 
-**2026-12-08 — fix: inventory spacing, and the "Fetch now" error no longer pushes "Remove" onto a second line.**
-Branch `feat/inventory-spacing`. Wider side margins (from 1536 px), lower filters, a higher footer. Open, not changed:
-the frontend nginx gives only `/servers/available` a long timeout, so a refresh over 60 s can be a 504 there.
+**2026-12-08 — fix: slow PCIe GPU scan and the 60 s proxy 504 on "Fetch now"; inventory spacing and logo.**
+Branch `feat/inventory-spacing`. Each PCIe device is read once, 3 at a time (`pcieGpuConcurrency`, ADR-0016), not yet
+tried on the slow hardware; `/api/` in the frontend nginx waits `route.timeoutSeconds`. Collectors need the new image too.
 Moved to `docs/notes/session-log.md`: the PR #58 entry.
