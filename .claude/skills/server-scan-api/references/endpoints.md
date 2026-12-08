@@ -173,7 +173,7 @@ with `switches`, `before`, `after`; `SWITCH_PAIR_ZONE_REMOVED` with `switches`, 
 
 `PUT /api/v1/servers/{id}/zone` (body `{"zone": "az1"|"az2"|"az3"|null}`, null clears) and
 `PUT /api/v1/servers/{id}/conf-type` (body `{"conf_type": "c203"|"c2.1"|...|null}`; null removes the override and the name
-speaks again; 422 for a value outside the list or not `c<digits>[.<digits>]`), each returns the `ServerDetail` and is audited
+speaks again; 422 for a value outside the list or not `c<digits>[.<digits>]` with an optional single letter, e.g. `c2.2d`, which is its own conf type, distinct from `c2.2`), each returns the `ServerDetail` and is audited
 (`SERVER_ZONE_CHANGED`, `SERVER_CONF_TYPE_CHANGED`; a no-op writes nothing). `ServerDetail` also carries `conf_type_override`.
 `PUT|DELETE /api/v1/servers/{id}/maintenance`, `POST|DELETE /api/v1/servers/{id}/reservation`
 (install lock, ADR-0035), `POST /api/v1/servers/{id}/reclassify`,

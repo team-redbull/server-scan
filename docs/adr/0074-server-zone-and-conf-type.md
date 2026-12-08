@@ -21,7 +21,8 @@ no rule to derive it. Confs (ADR-0061) are still not linked to servers, and this
    (null clears it; anything else is a 422). Ingest **carries it forward** like `reservation` and `aci`; a collector,
    the rename sweep and the seed pass of a provider never set it.
 3. **A conf type is read from the name on every ingest unless an admin overrode it** (`parse_conf_type`): `c`, digits,
-   and at most one `.digits`, standing alone in the name (no letter or digit around it, so `abc2031` and `c2x` are not
+   at most one `.digits` and at most one trailing letter (`c2.2d`, `c206d`; updated 2026-12-08: the letter is part of the
+   conf type, so `c2.2d` is not `c2.2`), standing alone in the name (so `abc2031` and `c2xx` are not
    one, and `c2.1.3` is not one; an FQDN's `c203.example.com` is `c203`). No match or two different matches is `None`,
    the rule a site follows. `PUT /api/v1/servers/{id}/conf-type` takes `{"conf_type": "c203"|"c2.1"|...|null}` (stored
    lowercase; a malformed value is a 422); `null` removes the override and the name speaks again. **The override is a

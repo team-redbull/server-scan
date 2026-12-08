@@ -397,7 +397,7 @@ long form of each entry is in the 2026-09-13 archive.
   other type is one manager per type. Collectors set `INVENTORY_AUTH_ENABLED=false` (unless the hub release mounts the API's auth Secret and consumes its ConfigMap, ADR-0060) and use no Redis.
 - **A zone is set only by an admin and a conf type is read from the name unless overridden** (ADR-0074): `Server.zone` (`ZONES` in
   `value_objects/placement.py`, the one list to edit) is never written by a collector and ingest carries it forward; `conf_type`
-  (`c203`, `c2.1`) is `parse_conf_type(name)` on every ingest unless `conf_type_override` is set (`PUT /servers/{id}/conf-type`, `null`
+  (`c203`, `c2.1`, `c2.2d`: the trailing letter is part of it) is `parse_conf_type(name)` on every ingest unless `conf_type_override` is set (`PUT /servers/{id}/conf-type`, `null`
   clears it). Both empty until set, both filters (`unassigned` = none); the frontend's `ZONES` in `api/sites.ts` must follow the backend's.
 - **A switch pair's zone is its own collection and no server reads it** (ADR-0075): `switch_pair_zones`, `_id` = the two lowercased, sorted
   names joined by `|`, so order and case never matter; `GET /switch-pairs/zone?switch=a&switch=b` (any caller) and admin `PUT`/`DELETE` on the
@@ -507,5 +507,5 @@ handoff.
 
 **2026-12-08 — fix: `nodes-status` truncated `ocp-c2.1-...` hostnames to `ocp-c2` (ADR-0024 update).**
 Branch `fix/dotted-conf-hostname`. Needs each `nodes-status` release (and KubeVirt collectors, which share `clean_hostname`) on the new image.
-Open: `parse_conf_type` reads no conf type from a suffixed token (`c2.2d`); the operator has not said what it should be.
+Same branch: `parse_conf_type` now reads a single letter suffix as part of the conf type (`c2.2d`, `c206d`; ADR-0074).
 Moved to `docs/notes/session-log.md`: the 2026-12-06 entry (PR #57).
