@@ -37,7 +37,8 @@ export function RefreshButton({ server }: { server: ServerDetail }) {
   }
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-2">
+    // `contents`, so the error takes its own line under the whole header row, not between the buttons.
+    <span className="contents">
       <button
         type="button"
         title={isAdmin ? TITLE : ADMIN_ONLY_TITLE}
@@ -56,7 +57,7 @@ export function RefreshButton({ server }: { server: ServerDetail }) {
       </button>
       {/* Inline as well as the toast: the reason (e.g. "run its collector job instead") outlives 2 s. */}
       {refresh.isError && (
-        <span role="alert" className="text-xs text-[var(--text-on-critical)]">
+        <span role="alert" className="order-last basis-full text-xs text-[var(--text-on-critical)]">
           {errorMessage(refresh.error)}
         </span>
       )}

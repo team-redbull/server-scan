@@ -562,7 +562,7 @@ export function InventoryPage() {
 
   return (
     /* Full width: the title sits over the cluster sidebar so the filters start at the top. */
-    <main className="px-4 pt-4 pb-1">
+    <main className="px-4 pt-7 pb-1 2xl:px-10">
       <div className="flex items-start gap-4">
         <div className="flex shrink-0 flex-col gap-3 self-start">
           <div>
