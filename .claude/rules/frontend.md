@@ -103,7 +103,7 @@ Loaded only when a `frontend/` file is open.
   page scrolls a little. The sticky `thead` now pins inside the box. `e2e/inventory.spec.ts` guards it (page height <= window, wheel
   scrolls the box, not the page). The measuring is `lib/useFillViewport` (ref + `style`), shared with `/confs` (2026-12-09) and `/events` (`EventTimeline fill`,
   sticky `thead`; the per-server History tab does not pass `fill`). Spacing under the table is deliberately tight (`main` `pb-1`,
-  pager `mt-2`, footer `pt-1 pb-3`): the operator asked for the table to run close to the copyright line.
+  pager `mt-2`, footer `pt-1 pb-7`): the operator asked for the table to run close to the copyright line.
 - **The Clusters page (`/clusters`, ADR-0067) is admin only** (nav link, `AdminGate title=`, and `useClusterJobsQuery` is `enabled` only for an admin, so a viewer's banner makes no request). It lists membership jobs from `GET /openshift/clusters`, client-side: a count ("N clusters", "X of N" when filtered), a type filter (cluster nodes / MCE agents), a status filter (reporting / not reporting), a case-insensitive name search, and the order most servers held first, ties alphabetical; a job silent past the API's
   threshold (7 days) is flagged, and `SilentClustersBanner` shows on Sites (all silent jobs) and on a server's detail
   (`only` = that server's own cluster/MCE). Decommission is the same type-the-name dialog as "Remove";
@@ -119,7 +119,7 @@ Loaded only when a `frontend/` file is open.
 - **The MCE / hosted / UPI sidebar (`ClusterSidebar`, 2026-09-21)** is
   derived from the rows (`clusterFacets`), never configured — ADR-0033's
   2026-09-21 update has the semantics and the measured widths. Its two
-  params are *repeated* (`?mce=a&mce=b`), the only multi-valued ones;
+  params are *repeated* (`?mce=a&mce=b`);
   `toggleMulti` reads the live `window.location` like every filter change,
   so a memory-router unit test must mirror the router URL into
   `window.history` between two toggles. **In Playwright use `click()` +
@@ -146,7 +146,7 @@ Loaded only when a `frontend/` file is open.
   local state and the URL follows it after the 300 ms debounce** (2026-11-11): a box whose `value` was the
   URL's `?search=` went through an async router round trip per key, so deleting mid-text threw the caret to
   the end and fast typing lost characters (`1.2.3.4` became `?search=4`). The URL only flows back into the box
-  when something else changed it (chip, Clear filters, a pasted link). jsdom cannot reproduce the caret jump
+  when something else changed it (Clear all, a pasted link). jsdom cannot reproduce the caret jump
   (a unit test passed on the broken code), so the guard is the `inventory.spec.ts` e2e. **The dropdown filters are `MultiSelect` buttons** taking several values (repeated URL
   params, OR within, AND across; ADR-0033 2026-10-12): a tick is applied to the live URL via `toggleMulti`, never
   to the rendered list. **Health, Maintenance and Installation are pills** (2026-12-09): Maintenance sets

@@ -410,7 +410,7 @@ route:
   # `GET /api/v1/servers/available`, whose live recheck of a vendor manager can take
   # longer than their 30 s / 60 s defaults (ADR-0032, 2026-10-11 update). Sets the
   # Route's `haproxy.router.openshift.io/timeout`, which covers every path on the
-  # host, and nginx's `proxy_read_timeout` for that one path only. Keep it above the
+  # host, and nginx's `proxy_read_timeout` on every `/api/` path. Keep it above the
   # slowest recheck timeout in `recheck.timeouts` (UCS Central is 240 s).
   timeoutSeconds: 300
 
